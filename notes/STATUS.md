@@ -6,7 +6,18 @@ specific notes retain historical receipts and must not override this page.
 
 ## Current checkpoint
 
-The bench radio runs **MAIN 1.65-E00 with head CONTROLLER 1.26-000** (draw-list
+The **truck radio** runs **MAIN 1.68-E00 with head CONTROLLER 1.27-000** (MENU >
+APRS, Last Heard page with AUTO/BEACON buttons, About), written over the cable
+on 2026-12-10 from MAIN 1.58 / head 1.25: MAIN 3,455 frames, sampled readback
+46,080 bytes; head 4,129 writes, checksum acknowledged (`work/releases/main-1.68/`
+`a64ca315…6fc6`, `work/releases/aprs-menu-1.68/` `930059ea…669b`, head image
+`fd1d676a…1106` identical to the bench's). Disarmed, fault 0, saved settings
+kept. Not yet run: the QUICK probe drill (1.66 changed screen 1's page-handler
+word) and the setting-editor title check for label row 1.
+
+The bench radio runs **MAIN 1.68-E00 with head CONTROLLER 1.27-000** (same images;
+1.66 then 1.68 MAIN, head 1.27, all with sampled readback; owner saw MENU > APRS
+open Settings). Before that it ran MAIN 1.65-E00 with head 1.26-000 (draw-list
 executor) and NI7O4 debug at 9600 baud, 1.60 and 1.26 written over the cable on
 2026-12-10 (MAIN 3,444 frames, sampled readback 41,984 bytes; head 4,128
 writes, checksum acknowledged; disarmed, fault 0). Remote entry is now
