@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OBJDUMP = Path.home() / "rx/bin/rx-elf-objdump"
+OBJDUMP = Path.home() / "opt/rx/bin/rx-elf-objdump"
 
 
 def main():

@@ -31,7 +31,7 @@ import dbg
 
 ROOT = Path(__file__).resolve().parents[1]
 ELF = ROOT / "target/modules/build/hangtest.elf"
-NM = str(Path.home() / "rx/bin/rx-elf-nm")
+NM = str(Path.home() / "opt/rx/bin/rx-elf-nm")
 RECEIPTS = ROOT / "work/hangtest"
 
 WDT = 0x88028                    # TCSR 88028, TCNT 88029, RSTCSR 8802B (read side)

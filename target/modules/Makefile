@@ -1,5 +1,5 @@
 # RAM modules: make -C target/modules; upload with tools/dbg.py load build/<name>.bin
-RX_PREFIX ?= $(HOME)/rx
+RX_PREFIX ?= $(HOME)/opt/rx
 CC := $(RX_PREFIX)/bin/rx-elf-gcc
 OBJCOPY := $(RX_PREFIX)/bin/rx-elf-objcopy
 NM := $(RX_PREFIX)/bin/rx-elf-nm

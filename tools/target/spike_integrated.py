@@ -12,7 +12,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "work/integrated-spike"
-PREFIX = Path.home() / "rx/bin/rx-elf-"
+PREFIX = Path.home() / "opt/rx/bin/rx-elf-"
 FLAGS = "-mbig-endian-data -mcpu=rx610 -Os -ffreestanding -fno-builtin -fno-pic -fno-pie -fdata-sections -ffunction-sections -Wall -Wextra -Werror -std=c99".split()
 
 

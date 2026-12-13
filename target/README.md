@@ -26,7 +26,7 @@ make -C target/service host-check
 make -C target host-check
 ```
 
-With GNU RX at `~/rx`, cross-compile the integrated service without vendor
+With GNU RX at `~/opt/rx`, cross-compile the integrated service without vendor
 images or touching a radio:
 
 ```sh

@@ -16,7 +16,7 @@ VERDICTS=('ready','invalid position','GPS fix required','configured position mis
 
 
 def symbols():
-    text=subprocess.check_output([str(Path.home()/'rx/bin/rx-elf-nm'),'-n',str(BUILD/'aprs.elf')],text=True)
+    text=subprocess.check_output([str(Path.home()/'opt/rx/bin/rx-elf-nm'),'-n',str(BUILD/'aprs.elf')],text=True)
     return {p[2]:int(p[0],16) for line in text.splitlines() if len(p:=line.split())==3}
 
 

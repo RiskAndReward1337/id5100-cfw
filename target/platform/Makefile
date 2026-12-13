@@ -1,5 +1,5 @@
 # Platform layer: arm point + debug channel (notes/DEBUG-CHANNEL.md).
-RX_PREFIX ?= $(HOME)/rx
+RX_PREFIX ?= $(HOME)/opt/rx
 CC := $(RX_PREFIX)/bin/rx-elf-gcc
 OBJCOPY := $(RX_PREFIX)/bin/rx-elf-objcopy
 OBJDUMP := $(RX_PREFIX)/bin/rx-elf-objdump

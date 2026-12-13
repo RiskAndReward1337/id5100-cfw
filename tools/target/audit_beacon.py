@@ -47,7 +47,7 @@ def audit():
     assert main[0xfbf00:] == stock[0xfbf00:], 'protected tail differs'
     assert main[0x480:0x488] == (version+'-E00').encode()
     assert main[0x1e8:0x1ec] == bytes.fromhex('ff fc dd 00')
-    nm = subprocess.check_output([str(Path.home()/'rx/bin/rx-elf-nm'),
+    nm = subprocess.check_output([str(Path.home()/'opt/rx/bin/rx-elf-nm'),
                                   str(ROOT/'target/platform/build-beacon/platform.elf')], text=True)
     syms = {p[2]: int(p[0], 16) for line in nm.splitlines() if len(p := line.split()) == 3}
     # Decode actual unpacked instruction bytes independently of the builder.
@@ -65,7 +65,7 @@ def audit():
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'hook.bin'
             path.write_bytes(code)
-            listing = subprocess.check_output([str(Path.home()/'rx/bin/rx-elf-objdump'),
+            listing = subprocess.check_output([str(Path.home()/'opt/rx/bin/rx-elf-objdump'),
                 '-D', '-b', 'binary', '-m', 'rx', f'--adjust-vma={address}', str(path)], text=True)
             assert 'bsr.a' in listing and f'0x{target:x}' in listing
             listings.append(f'0x{address:08x} bsr.a 0x{target:08x}')

@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import dbg
 
 APRSCTL = [sys.executable, str(ROOT / 'tools/aprsctl.py')]
-NM = str(Path.home() / 'rx/bin/rx-elf-nm')
+NM = str(Path.home() / 'opt/rx/bin/rx-elf-nm')
 RTL = str(ROOT / 'work/rtl-sdr/build/src/rtl_sdr')
 ATEST = str(ROOT / 'work/direwolf/build/src/atest')
 FIXED_EXPECTED = 'NI7O-9>AP5100,WIDE1-1:!4737.23N/12220.96W>NI7O'

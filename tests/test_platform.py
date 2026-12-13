@@ -23,8 +23,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 ELF = REPO / "target" / "platform" / "build" / "platform.elf"
-OBJDUMP = str(Path.home() / "rx/bin/rx-elf-objdump")
-NM = str(Path.home() / "rx/bin/rx-elf-nm")
+OBJDUMP = str(Path.home() / "opt/rx/bin/rx-elf-objdump")
+NM = str(Path.home() / "opt/rx/bin/rx-elf-nm")
 
 POOL, MAGIC = 0x1C000, 0x4E49374F
 APP_ENTRY, QUICK_CHECK, STOCK_BYTE = 0xFFF024D3, 0xFFF62EC3, 0xFFF42A6C

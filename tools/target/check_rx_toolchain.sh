@@ -14,9 +14,9 @@
 
 set -u
 
-# The project-local toolchain lives under $RX_PREFIX (default ~/rx); include it
+# The project-local toolchain lives under $RX_PREFIX (default ~/opt/rx); include it
 # even when the operator has not exported that bin directory in PATH.
-RX_BIN="${RX_PREFIX:-$HOME/rx}/bin"
+RX_BIN="${RX_PREFIX:-$HOME/opt/rx}/bin"
 case ":$PATH:" in
     *":$RX_BIN:"*) ;;
     *) PATH="$RX_BIN:$PATH" ;;
@@ -98,12 +98,12 @@ echo
 echo "== reproducible GNU RX build (network needed only for source tarballs) =="
 cat <<'EOF'
   # binutils: this is the target the extension README names (elf32-rx-be-ns)
-  ../binutils/configure --target=rx-elf --prefix="$HOME/rx" \
+  ../binutils/configure --target=rx-elf --prefix="$HOME/opt/rx" \
       --disable-nls --disable-werror --disable-gdb --disable-sim
   make -j"$(nproc)" && make install
 
   # GCC RX, freestanding C only (no newlib needed for hooks that avoid libc)
-  ../gcc/configure --target=rx-elf --prefix="$HOME/rx" \
+  ../gcc/configure --target=rx-elf --prefix="$HOME/opt/rx" \
       --enable-languages=c --without-headers --with-newlib \
       --disable-libssp --disable-threads --disable-shared --disable-nls
   make -j"$(nproc)" all-gcc all-target-libgcc && make install

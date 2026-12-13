@@ -6,7 +6,7 @@ import argparse
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-PREFIX = Path.home() / 'rx/bin/rx-elf'
+PREFIX = Path.home() / 'opt/rx/bin/rx-elf'
 BUILD = ROOT / 'target/beacon/build'
 
 

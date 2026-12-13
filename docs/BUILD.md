@@ -10,7 +10,7 @@ No vendor download, installer, image or raw capture is included.
 
 - Linux/POSIX, Python **3.11+** (`tomllib`), GNU make, host C compiler with
   ASan/UBSan. Standard host tools use Python's standard library.
-- GNU `rx-elf` GCC/binutils under `~/rx` for integrated target builds.
+- GNU `rx-elf` GCC/binutils under `~/opt/rx` for integrated target builds.
   Owner-tested versions: GCC 15.2.0 and binutils 2.44. These versions are
   recorded, not a claim that all versions produce byte-identical output.
 - RX610 compile flags include `-mcpu=rx610 -mbig-endian-data`; objcopy must
@@ -24,7 +24,7 @@ No vendor download, installer, image or raw capture is included.
 `bash tools/target/check_rx_toolchain.sh` inspects the toolchain and prints
 freestanding GNU RX configure/build commands. Target makefiles generally
 accept `RX_PREFIX=...`; the integrated builder and some checks still expect
-`~/rx`, so custom toolchain installation paths are not universally supported.
+`~/opt/rx`, so custom toolchain installation paths are not universally supported.
 A one-command pinned toolchain bootstrap is roadmap infrastructure work.
 
 ## Host-only checks (no vendor image or radio)

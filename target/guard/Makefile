@@ -1,6 +1,6 @@
 # Recovery guard (notes/BOOT-BLOCK.md). Kept apart from ../Makefile so the
 # APRS target lane and the guard build and change independently.
-RX_PREFIX ?= $(HOME)/rx
+RX_PREFIX ?= $(HOME)/opt/rx
 CC := $(RX_PREFIX)/bin/rx-elf-gcc
 OBJCOPY := $(RX_PREFIX)/bin/rx-elf-objcopy
 OBJDUMP := $(RX_PREFIX)/bin/rx-elf-objdump

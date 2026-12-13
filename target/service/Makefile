@@ -1,7 +1,8 @@
 ROOT := ../..
 BUILD ?= $(ROOT)/work/service-check
 CC ?= cc
-RXCC := $(HOME)/rx/bin/rx-elf-gcc
+RX_PREFIX ?= $(HOME)/opt/rx
+RXCC := $(RX_PREFIX)/bin/rx-elf-gcc
 CFLAGS := -std=c99 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined
 RUNFLAGS := -DBEACON_BUILD -DBEACON_HOST_TEST -DBEACON_DYNAMIC -DBEACON_AUTO -DBEACON_TIMED -DAPRS_STATE_ADDRESS=0x1c400u -Wno-int-to-pointer-cast
 .PHONY: check host-check target-check settings-check

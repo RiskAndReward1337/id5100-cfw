@@ -148,7 +148,7 @@ def verify_image(image: bytes) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--binary", type=Path, required=True)
-    ap.add_argument("--objdump", default=str(Path.home() / "rx/bin/rx-elf-objdump"))
+    ap.add_argument("--objdump", default=str(Path.home() / "opt/rx/bin/rx-elf-objdump"))
     ap.add_argument("--image", type=Path, help="decrypted stock M_app.bin")
     args = ap.parse_args(argv)
     try:

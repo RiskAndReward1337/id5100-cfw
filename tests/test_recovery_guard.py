@@ -127,7 +127,7 @@ class GuardBehaviour(unittest.TestCase):
 
 @needs_bin
 class GuardContract(unittest.TestCase):
-    OBJDUMP = str(Path.home() / "rx/bin/rx-elf-objdump")
+    OBJDUMP = str(Path.home() / "opt/rx/bin/rx-elf-objdump")
 
     def setUp(self):
         self.raw = BIN.read_bytes()

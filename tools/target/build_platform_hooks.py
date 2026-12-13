@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 
 IMAGE_BASE = 0xFFF00000
-OBJDUMP = str(Path.home() / "rx/bin/rx-elf-objdump")
+OBJDUMP = str(Path.home() / "opt/rx/bin/rx-elf-objdump")
 
 # (name, CPU address, stock CPU bytes it replaces, symbol, why)
 # A 5-byte stock sequence becomes `bsr.a` + nop; a 4-byte `bsr.a` is retargeted in place.

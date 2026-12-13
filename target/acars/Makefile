@@ -3,7 +3,8 @@ ROOT := ../..
 BUILD ?= $(ROOT)/work/acars
 CC ?= cc
 CFLAGS := -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -g -fsanitize=address,undefined
-RXCC := $(HOME)/rx/bin/rx-elf-gcc
+RX_PREFIX ?= $(HOME)/opt/rx
+RXCC := $(RX_PREFIX)/bin/rx-elf-gcc
 
 .PHONY: check host-check tool target-check
 check: host-check

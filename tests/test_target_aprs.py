@@ -146,7 +146,7 @@ class LifecycleHostTests(unittest.TestCase):
 
 class RxBuildTests(unittest.TestCase):
     def test_rx_toolchain_build_and_elf_contract(self):
-        rx_gcc = Path.home() / "rx/bin/rx-elf-gcc"
+        rx_gcc = Path.home() / "opt/rx/bin/rx-elf-gcc"
         if not rx_gcc.is_file():
             found = shutil.which("rx-elf-gcc")
             if found is None:
