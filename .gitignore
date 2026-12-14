@@ -29,3 +29,6 @@ build-*/
 *.map
 *.o
 *.d
+
+# XIAO Wi-Fi/OTA secrets
+hardware/xiao-kiss/main/local_config.h

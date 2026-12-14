@@ -103,3 +103,6 @@ $(BUILD)/update-entry.elf: util/update-entry.c util.ld ../platform/plat.h ../ser
 
 $(BUILD)/update-entry.bin: $(BUILD)/update-entry.elf
 	$(OBJCOPY) -I elf32-rx-be-ns -O binary $< $@
+
+$(BUILD)/kissrx.elf: LDFLAGS += -Wl,-e,_tick
+$(BUILD)/kissrx.elf: kissrx/kissrx.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h
