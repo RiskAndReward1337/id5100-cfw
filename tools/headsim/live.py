@@ -44,6 +44,11 @@ class Renderer:
         # Same seeding as adl_drill.render: force the head's full-copy publish path.
         uc.mem_write(VISIBLE + 4, block[4:5])
         uc.mem_write(VISIBLE + 0x440, bytes([(block[0x440] - 1) & 255]))
+        # The paint dispatcher draws over the previous frame without clearing
+        # every region; on a reused emulator old pixels pile up (a clock digit
+        # drawn over the last one, radar ghosts). Start each frame blank, which
+        # is what a fresh emulator renders.
+        uc.mem_write(FRAMEBUFFER, bytes(FB_BYTES))
         try:
             self.drill.paint(block)
         except RuntimeError as e:
