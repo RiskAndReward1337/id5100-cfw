@@ -26,12 +26,17 @@ invalid to 39 / 0 per 20 s, and 15 of 15 web inputs applied. link4 first
 load (image from `f35e1e3`, loader `83710d0`): it stepped up to 153,600, the
 DTC sent 10 frames, then one frame did not finish within 256 passes and MAIN
 fell back to 9600 with the XIAO following (`switches 1`, `fallbacks 1`,
-`wire_lost 1`). Result: partial. DTC on TXI4 moved data; the stall cause is a
-hypothesis (ISELR/IR changed while IEN0 was still set). The `f094c7e` build,
-which edited the live descriptor to recover, was withdrawn unloaded after
-review. The current candidate abandons a stalled frame with a register
-snapshot instead ([link4](LINK.md#link4-ram--dtc-transmit-at-153600)); host
-coverage only, not loaded.
+`wire_lost 1`). The `f094c7e` build, which edited the live descriptor to
+recover, was withdrawn unloaded after review. The snapshot build (`ae32855`)
+stepped up 6 times, sent 254 DTC frames and stalled 6 times, each snapshot
+identical: SAR at byte 1 (no DTC transfer), TIE/IEN0/ISELR232 set, IR232 0,
+SSR `84`, so routing was correct and no TXI was raised. That refutes the
+routing hypothesis: TIE was set after the TDR write, and a stock interrupt
+between them let byte 0 reach the shift register first, so the TDRE edge came
+before TIE. Fallback and recovery worked every time. The next candidate masks
+interrupts around the TDR write and TIE
+([link4](LINK.md#link4-ram--dtc-transmit-at-153600)); host coverage only, not
+loaded.
 
 **MAIN 1.85-E00 installed, 2026-12-14.** Owner ran the MAIN-only update
 from 1.84 in window 6. All 3,637 frames and closing checksum acknowledged.

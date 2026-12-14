@@ -365,7 +365,9 @@ byte per pass. RAM only; load it over the debug cable like link3. Host test
 incrementing from the transmit buffer into TDR4. The record is `volatile`
 (the DTC writes SAR/CRA back); the kick stores it with CRA last and reads it
 back, then routes TXI4 by the ICU rule (IEN0 off, IR 0, ISELR232 = DTC, IEN0
-on), writes the first byte and sets TIE. Each frame ends with TIE, IEN0,
+on), then, with interrupts masked, writes the first byte and sets TIE. TXI
+fires only on TDRE's rising edge with TIE already set; live snapshots showed
+an interrupt between the two losing that edge about once in 40 frames. Each frame ends with TIE, IEN0,
 ISELR and IR cleared in that order. With DISEL 0 and IPR 0 the completion
 request never reaches the CPU.
 
@@ -414,8 +416,9 @@ mid-frame or stop with one byte left; the test checks the exact wire bytes,
 that the CPU never writes TDR while the DTC owns a frame, and that nothing
 moves after an abort.
 
-Live so far: one load stepped up, sent 10 DTC frames, then stalled and fell
-back as designed (STATUS). Unverified: the stall cause, sustained DTC on TXI4,
+Live so far (STATUS): two loads stepped up, sent 10 and 254 DTC frames, and
+stalled on the lost TXI edge above; fallback recovered every time.
+Unverified: the masked kick, sustained DTC on TXI4,
 the open-drain XIAO → MAIN direction at 153,600, tap-to-paint time and
 dropped frames under APRS traffic.
 

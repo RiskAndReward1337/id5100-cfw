@@ -46,12 +46,15 @@ void host_tx(uint8_t b) {
 enum { DTC_PER_PASS = 17 };
 static unsigned dtc_bytes, dtc_armed, lose_next, delay_next, delay, stop_after_next, stop_after, stop_at_one_next, stop_at_one;
 static int cra_left(void);
+static int host_kick_irq_ok(void);
 void host_tdr(uint8_t b) { /* a CPU write to TDR4: never while the DTC owns the frame */
     assert(!(dtc_armed && cra_left()));
+    assert(host_kick_irq_ok()); /* in fast mode, byte 0 + TIE happen with interrupts masked */
     host_tx(b);
 }
 #include "../../target/modules/link0/link0.c"
 static int cra_left(void) { return txrec.cra != 0; }
+static int host_kick_irq_ok(void) { return !fast.on || host_irq_off; }
 
 #define EVT (&registers[0x12046])
 #define DTCST_ registers[0x8740c]

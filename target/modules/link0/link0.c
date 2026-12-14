@@ -233,6 +233,25 @@ static void dtc_stall(void) {
     k.wire_lost++;
     fast_end();
 }
+/* TXI fires only on TDRE's rising edge with TIE already set (live: six stalls,
+ * all with TIE, IEN0 and ISELR set, IR 0 and the DTC at byte 1). At 153,600
+ * the first byte reaches the shift register ~6.5 us after the TDR write, so a
+ * stock interrupt between the TDR write and TIE lost the edge. Both happen
+ * with interrupts masked. */
+#ifdef MODULE_HOST_TEST
+static int host_irq_off;
+static uint32_t irq_lock(void) { host_irq_off = 1; return 0; }
+static void irq_unlock(uint32_t psw) { (void)psw; host_irq_off = 0; }
+#else
+static uint32_t irq_lock(void) {
+    uint32_t psw;
+    __asm__ volatile("mvfc psw, %0\n\tclrpsw i" : "=r"(psw) :: "memory");
+    return psw;
+}
+static void irq_unlock(uint32_t psw) {
+    if (psw & (1u << 16)) __asm__ volatile("setpsw i" ::: "memory");
+}
+#endif
 static void dtc_kick(unsigned n) { /* n >= 2, routing is off and TDRE is set */
     txrec.mra = 0x08u; /* normal mode, byte, source incremented */
     txrec.mrb = 0x00u; /* no chain, DISEL 0, destination fixed */
@@ -250,8 +269,10 @@ static void dtc_kick(unsigned n) { /* n >= 2, routing is off and TDRE is set */
     R(ISELR232) = 1;
     R(IER1D) |= 1u;
     fast.idle = 0;
+    uint32_t psw = irq_lock();
     TDR_WRITE(WIRE[0]);
-    SCR |= 0x80u; /* TIE: each TDRE now has the DTC move the next byte */
+    SCR |= 0x80u; /* TIE before byte 0 leaves TDR: its TDRE edge starts the DTC */
+    irq_unlock(psw);
     fast.kicks++;
 #ifdef MODULE_HOST_TEST
     host_dtc_kick();
