@@ -28,6 +28,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from display_drill import SIZE, VISIBLE  # noqa: E402
 from home_drill import HomeDrill  # noqa: E402
+from adl_drill import PAINT  # noqa: E402
 
 FRAMEBUFFER, FB_BYTES = 0x20000008, 320 * 128 // 8
 
@@ -36,13 +37,22 @@ class Renderer:
     def __init__(self, image: bytes):
         self.image = image
         self.drill = HomeDrill(image)
+        self.mismatches = 0
 
     def render(self, block: bytes) -> bytes:
         uc = self.drill.head.uc
         # Same seeding as adl_drill.render: force the head's full-copy publish path.
         uc.mem_write(VISIBLE + 4, block[4:5])
         uc.mem_write(VISIBLE + 0x440, bytes([(block[0x440] - 1) & 255]))
-        self.drill.paint(block)
+        try:
+            self.drill.paint(block)
+        except RuntimeError as e:
+            # The drill asserts a full-copy publish; the real head sometimes
+            # publishes selectively. For a mirror, paint what the head published.
+            if "publish mismatch" not in str(e):
+                raise
+            self.mismatches += 1
+            self.drill._call(PAINT)
         return bytes(uc.mem_read(FRAMEBUFFER, FB_BYTES))
 
 
@@ -80,9 +90,11 @@ def main() -> int:
                 try:
                     fb = renderer.render(block)
                 except Exception as e:  # a bad block must not kill the mirror
-                    print(f"render failed ({e}); restarting emulator", flush=True)
+                    print(f"seq {j['seq']}: render failed ({e}); skipping, fresh emulator", flush=True)
                     renderer = Renderer(renderer.image)
-                    fb = renderer.render(block)
+                    seq = j["seq"]
+                    time.sleep(args.interval)
+                    continue
                 ms = (time.monotonic() - t) * 1000
                 req = urllib.request.Request(f"{base}/api/head/fb", data=fb, method="POST",
                                              headers={"X-Token": tok, "X-Seq": str(j["seq"]),
@@ -95,7 +107,7 @@ def main() -> int:
                 renders += 1
                 if time.monotonic() - last_note > 10:
                     print(f"seq {j['seq']} rendered in {ms:.0f} ms (complete={j['complete']}, "
-                          f"{renders} renders, {errors} errors)", flush=True)
+                          f"{renders} renders, {renderer.mismatches} selective publishes)", flush=True)
                     last_note = time.monotonic()
             seq = j["seq"]
             errors = 0
