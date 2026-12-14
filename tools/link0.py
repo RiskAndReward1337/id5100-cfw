@@ -77,8 +77,8 @@ def matches_link1(p: dbg.Port, image: Path | None) -> bool:
 
 def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = None) -> None:
     ver = dbg.peek(p, 0xFFF00480, 8)
-    if ver not in (b"1.82-E00", b"1.83-E00"):
-        raise SystemExit(f"MAIN is {ver!r}; expected MAIN 1.82 or 1.83")
+    if ver not in (b"1.82-E00", b"1.83-E00", b"1.84-E00"):
+        raise SystemExit(f"MAIN is {ver!r}; expected MAIN 1.82, 1.83 or 1.84")
     for addr, want in IDLE:
         got = dbg.peek(p, addr, len(want))
         if addr == 0x8C060 and got == b"\x20" and want_ptr is not False:
@@ -175,6 +175,8 @@ def load(p: dbg.Port, path: Path) -> None:
 
 
 def status(p: dbg.Port, elf: Path) -> None:
+    if dbg.peek(p, 0xFFF00480, 8) == b"1.84-E00":
+        print(msg_state(p))
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
     on, scr = sci4_state(p)
     print(f"module pointer 0x{ptr:x}  SCI4 {'on' if on else 'stopped'} (SCR {scr:02x})")
