@@ -339,6 +339,22 @@ Cold boot, warm restart,
 SCI4 recovery, simultaneous power-up, no-peer behavior and unload followed
 by QUICK entry still need hardware checks.
 
+## Remote head input (link3, RAM)
+
+link3 is link0 built with `-DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT`. It writes
+the head's inbound event pair at `12046/12047` the way the head does, then
+clears it after the requested hold, only if the bytes are still its own. It
+never writes while the pair is non-zero, never re-applies an id, and is off
+until `tools/link0.py remote-auth` grants 30 minutes over the debug cable.
+
+The pair is `[class of the screen shown, code]`, not a key class. Live
+captures: MENU `01`, HOME `02`, DR `03` on Home (`03`) and on MENU (`06`);
+QUICK is `04` (seen as `1D 04`). Touch codes come from the head firmware's own
+decoder for the current screen (`tools/headsim/live.py`). The XIAO takes the
+class for hard keys from byte `0x55` of the mirrored block. link3 accepts
+classes below `0x20`; on screen `1D` only `01` and `04`. Unverified: HOME on
+screens other than Home, QUICK outside `1D`, long press (class `16`), dials.
+
 ## Resident link v1 (proposal, not built)
 
 Goal: one MAIN build that carries APRS, display, radio state, remote debug

@@ -44,15 +44,19 @@ static inline int rin_decoded(struct rin *r, uint16_t id, uint8_t cls, uint8_t c
     r->state = RIN_READY;
     return 1;
 }
-static inline uint16_t rin_key(struct rin *r, uint8_t code, uint32_t now) {
+/* Hard keys arrive as [current screen class, key]: MENU 01, HOME 02, DR 03,
+ * QUICK 04 (live captures on screens 03 and 06). The caller supplies the class
+ * of the screen being shown; rin_key keeps the screen-1D form for older tests. */
+static inline uint16_t rin_key_on(struct rin *r, uint8_t cls, uint8_t code, uint32_t now) {
     if (++r->id == 0) ++r->id;
-    r->cls = 0x1d;
+    r->cls = cls;
     r->code = code;
     r->state = RIN_READY;
     r->at_ms = now;
     r->keys++;
     return r->id;
 }
+static inline uint16_t rin_key(struct rin *r, uint8_t code, uint32_t now) { return rin_key_on(r, 0x1d, code, now); }
 static inline int rin_offerable(struct rin *r, uint32_t now) {
     rin_expire(r, now);
     return r->state == RIN_READY || (r->state == RIN_OFFERED && now - r->offered_ms >= RIN_REOFFER_MS);

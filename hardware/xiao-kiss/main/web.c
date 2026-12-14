@@ -416,15 +416,23 @@ static esp_err_t post_touch(httpd_req_t *r) {
     snprintf(buf, sizeof buf, "{\"id\":%u}", id);
     return reply_json(r, 0, buf);
 }
-/* POST /api/key?k=quick|menu : the two whitelisted hard keys. */
+/* POST /api/key?k=menu|home|dr|quick : hard keys, sent as the head does,
+ * [class of the screen shown, key]. The class comes from the mirrored block. */
+#define SCREEN_CLASS 0x55
 static esp_err_t post_key(httpd_req_t *r) {
     char q[32], v[12], buf[48];
     uint8_t code = 0;
     if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "k", v, sizeof v) == ESP_OK)
-        code = !strcmp(v, "quick") ? 0x04 : !strcmp(v, "menu") ? 0x01 : 0;
-    if (!code) return reply_json(r, "400 Bad Request", "{\"error\":\"k=quick|menu\"}");
+        code = !strcmp(v, "menu") ? 0x01 : !strcmp(v, "home") ? 0x02 : !strcmp(v, "dr") ? 0x03 :
+               !strcmp(v, "quick") ? 0x04 : 0;
+    if (!code) return reply_json(r, "400 Bad Request", "{\"error\":\"k=menu|home|dr|quick\"}");
     xSemaphoreTake(lock, portMAX_DELAY);
-    uint16_t id = rin_key(&remote, code, now_ms());
+    uint8_t cls = head_block[SCREEN_CLASS];
+    if (!cls || cls >= 0x20) {
+        xSemaphoreGive(lock);
+        return reply_json(r, "409 Conflict", "{\"error\":\"no screen yet\"}");
+    }
+    uint16_t id = rin_key_on(&remote, cls, code, now_ms());
     xSemaphoreGive(lock);
     snprintf(buf, sizeof buf, "{\"id\":%u}", id);
     return reply_json(r, 0, buf);

@@ -121,6 +121,16 @@ int main(void) {
     assert(EVT[0] == 0x03 && EVT[1] == 0x06 && !rin.active);
     EVT[0] = EVT[1] = 0;
 
+    /* Hard keys on the shown screen: HOME on Home (03 02), DR on MENU (06 03). */
+    rin_key_on(&xin, 0x03, 0x02, now_ms);
+    assert(answer() == 2); ticks(5);
+    assert(EVT[0] == 0x03 && EVT[1] == 0x02);
+    ticks(600); assert(EVT[0] == 0 && xin.last_result == LINK_IN_APPLIED);
+    rin_key_on(&xin, 0x06, 0x03, now_ms);
+    assert(answer() == 2); ticks(5);
+    assert(EVT[0] == 0x06 && EVT[1] == 0x03);
+    ticks(600); assert(EVT[0] == 0 && xin.last_result == LINK_IN_APPLIED);
+
     /* Expiry: unauthorized again, inputs refused, polls stop, display stops. */
     rin.on = 1; rin.until = k.passes + 10;           /* module's own state */
     ticks(50);
