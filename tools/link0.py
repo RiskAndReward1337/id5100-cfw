@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Load, unload and inspect the link0 RAM module (notes/LINK.md) over RTS05.
+"""Load, unload and inspect the link0 and link1 RAM modules (notes/LINK.md) over RTS05.
 
     python3 tools/link0.py status
     python3 tools/link0.py load   [--image work/link0/link0.bin]
     python3 tools/link0.py unload
+    python3 tools/link0.py load --image work/duplex/quiet/link1.bin
+    python3 tools/link0.py probe --image work/duplex/quiet/link1.bin
 
 load:   idle checks -> (unload whatever tick module is running) -> idle checks
         -> write in 16-byte steps, read back every 32-byte block and repair
@@ -33,6 +35,13 @@ SHADOW, SHADOW_END = 0x1E000, 0x1E444
 # I/O registers read little-endian byte-wise: MSTPCRB bit 27 (SCI4) is bit 3 of 0x80017.
 MSTPB_SCI4_BYTE, MSTPB_SCI4_BIT = 0x80017, 0x08
 SCI4_SCR = 0x88262
+# Phone messaging (target/link_msg.h; LINK_MSG resident + link2 module).
+MSG_BOX, MSG_BOX_MAGIC = 0x1E700, b"LMB1"
+MSG_STATE, MSG_STATE_MAGIC = 0x1C4C0, b"MSG1"
+COMMAND = 0x1C3F8
+MSG_RESULTS = ("ok", "unauthorized", "invalid", "identity", "duplicate", "rate", "busy",
+               "cancelled", "interrupted")
+MSG_BOX_STATES = ("empty", "offered", "accepted", "rejected", "sent", "failed")
 IDLE = [  # address, expected bytes (MAIN 1.82, disarmed, no TX, no command queued)
     (0x1C318, bytes(4)), (0x8C000, b"\0"), (0x8C060, b"\0"), (0x871E8, b"\0"),
     (0x8721D, b"\x0c"), (0x1C32C, bytes(2)), (0x11D3B, bytes(1)), (0x1C3F8, bytes(1)),
@@ -50,12 +59,31 @@ def open_port(dev: str) -> dbg.Port:
     return p
 
 
-def idle_checks(p: dbg.Port, want_ptr: bool | None = None) -> None:
+def matches_link1(p: dbg.Port, image: Path | None) -> bool:
+    """Only release P05 for the duplex image we can identify on the device."""
+    if image is None or not image.is_file():
+        return False
+    elf = image.with_suffix(".elf")
+    if not symbol(elf, "_peer"):
+        return False
+    data = image.read_bytes()
+    _, tick = dbg.check_module(data, BASE, p.layout)
+    if not tick or tick != symbol(elf, "_tick") or tick + 32 > BASE + len(data):
+        return False
+    return (dbg.peek(p, dbg.MOD_PTR, 4) == BASE.to_bytes(4, "big")
+            and dbg.peek(p, BASE, 16) == data[:16]
+            and dbg.peek(p, tick, 32) == data[tick - BASE:tick - BASE + 32])
+
+
+def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = None) -> None:
     ver = dbg.peek(p, 0xFFF00480, 8)
-    if ver != b"1.82-E00":
-        raise SystemExit(f"MAIN is {ver!r}; link0 was checked against 1.82-E00")
+    if ver not in (b"1.82-E00", b"1.83-E00"):
+        raise SystemExit(f"MAIN is {ver!r}; expected MAIN 1.82 or 1.83")
     for addr, want in IDLE:
         got = dbg.peek(p, addr, len(want))
+        if addr == 0x8C060 and got == b"\x20" and want_ptr is not False:
+            if matches_link1(p, image):
+                continue
         if got != want:
             raise SystemExit(f"not idle: 0x{addr:x} = {got.hex()} (want {want.hex()})")
     if dbg.peek(p, 0x12422, 1)[0] & 0x80:
@@ -70,8 +98,16 @@ def sci4_state(p: dbg.Port) -> tuple[bool, int]:
     return not stopped, dbg.peek(p, SCI4_SCR, 1)[0]
 
 
-def unload(p: dbg.Port) -> None:
+def unload(p: dbg.Port, image: Path | None = None) -> None:
+    release_input = dbg.peek(p, 0x8C060, 1) == b"\x20"
+    if release_input and not matches_link1(p, image):
+        raise SystemExit("P05 owner unknown; supply the installed link1 --image")
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
+    if dbg.peek(p, MSG_BOX, 4) == MSG_BOX_MAGIC:
+        # Invalidate the phone-message mailbox first: nothing may read a stale
+        # request from the window once a utility (update-entry) can own it.
+        dbg.write_pool(p, MSG_BOX, bytes(4))
+        print("message mailbox invalidated")
     if ptr:
         dbg.require_dtc_idle(p)
         dbg.write_pool(p, dbg.MOD_PTR, bytes(4))
@@ -84,6 +120,8 @@ def unload(p: dbg.Port) -> None:
         b = dbg.peek(p, MSTPB_SCI4_BYTE, 1)[0] | MSTPB_SCI4_BIT
         dbg.write_pool(p, MSTPB_SCI4_BYTE, bytes([b]))
         print(f"SCI4 was enabled (SCR {scr:02x}); stopped")
+    if release_input and dbg.peek(p, 0x8C060, 1) == b"\x20":
+        dbg.write_pool(p, 0x8C060, bytes(1))
     on, _ = sci4_state(p)
     if on:
         raise SystemExit("SCI4 still enabled after unload")
@@ -102,12 +140,13 @@ def symbol(elf: Path, name: str) -> int | None:
     return None
 
 
-def load(p: dbg.Port, image: bytes) -> None:
+def load(p: dbg.Port, path: Path) -> None:
+    image = path.read_bytes()
     page, tick = dbg.check_module(image, BASE, p.layout)
     if BASE + len(image) > SHADOW:
         raise SystemExit("image overlaps the display shadow at 0x1E000")
-    idle_checks(p)
-    unload(p)
+    idle_checks(p, image=path)
+    unload(p, path)
     idle_checks(p, want_ptr=False)
     print(f"writing {len(image)} bytes at 0x{BASE:x} (sha256 {hashlib.sha256(image).hexdigest()[:16]})")
     # Block by block: a lost reply (the link's stall watchdog needs ~2 s to
@@ -139,6 +178,12 @@ def status(p: dbg.Port, elf: Path) -> None:
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
     on, scr = sci4_state(p)
     print(f"module pointer 0x{ptr:x}  SCI4 {'on' if on else 'stopped'} (SCR {scr:02x})")
+    if ptr != BASE:
+        return
+    tick = symbol(elf, "_tick")
+    if not tick or int.from_bytes(dbg.peek(p, BASE + 12, 4), "big") != tick:
+        print("different module loaded; supply its --image to decode counters")
+        return
     k = symbol(elf, "_k")
     if ptr == BASE and k:
         raw = dbg.peek(p, k, 76)
@@ -146,20 +191,82 @@ def status(p: dbg.Port, elf: Path) -> None:
         print(f"passes {u(40)}  ax sent/lost {u(56)}/{u(52)}  runs {u(60)}  commits {u(64)}  "
               f"refreshes {u(68)}  wire_lost {u(72)}  gen {raw[28]}")
 
+    peer = symbol(elf, "_peer")
+    if ptr == BASE and peer:
+        state = dbg.peek(p, peer, 23)
+        print("return accepted/errors/invalid", *(int.from_bytes(state[i:i+4], "big")
+              for i in (4, 8, 12)), "phone", state[22])
+
+
+MODES = {"quiet": 0, "mirror": 1, "probe": 2}
+
+
+def msg_state(p: dbg.Port) -> str:
+    raw = dbg.peek(p, MSG_STATE, 48)
+    if raw[:4] != MSG_STATE_MAGIC:
+        return "phone messaging: not present (MAIN without LINK_MSG, or runner not started)"
+    until = int.from_bytes(raw[4:8], "big")
+    now = int.from_bytes(dbg.peek(p, 0x1C310 + 56, 4), "big")  # RUN1 now_ms
+    left = (until - now) & 0xFFFFFFFF
+    auth = raw[42] and left < 0x80000000
+    text = (f"phone messaging: {'authorized, %d s left' % (left // 1000) if auth else 'not authorized'}, "
+            f"in flight {raw[43]}, tokens {raw[44]}, sent {raw[46]}, rejected {raw[47]}")
+    box = dbg.peek(p, MSG_BOX, 8)
+    if box[:4] == MSG_BOX_MAGIC:
+        state, result = box[6], box[7]
+        text += (f"; mailbox req {int.from_bytes(box[4:6], 'big')} "
+                 f"{MSG_BOX_STATES[state] if state < len(MSG_BOX_STATES) else state}"
+                 f" ({MSG_RESULTS[result] if result < len(MSG_RESULTS) else result})")
+    return text
+
+
+def msg_command(p: dbg.Port, cmd: bytes) -> None:
+    """'M' authorizes phone messages for 30 minutes; 'D' revokes (and disarms AUTO).
+    Both are the runner's own local commands; the phone or module cannot send them."""
+    if dbg.peek(p, COMMAND, 1) != bytes(1):
+        raise SystemExit("a runner command is still pending; retry in a moment")
+    dbg.write_pool(p, COMMAND, cmd)
+    time.sleep(0.3)
+    print(msg_state(p))
+    if cmd == b"M" and "authorized," not in msg_state(p):
+        print("not authorized: needs a LINK_MSG MAIN, APRS on a TX channel, valid station "
+              "settings and no latched fault")
+
+
+def set_mode(p: dbg.Port, image: Path, mode: str) -> None:
+    idle_checks(p, want_ptr=True, image=image)
+    if not matches_link1(p, image):
+        raise SystemExit("installed module differs from --image")
+    addr = symbol(image.with_suffix(".elf"), "_link_mode")
+    if not addr or not BASE + 16 <= addr < min(SHADOW, BASE + image.stat().st_size):
+        raise SystemExit("no valid mode selector in this build")
+    dbg.write_pool(p, addr, bytes([MODES[mode]]))
+    time.sleep(0.8 if mode == "probe" else 0.1)
+    want = MODES[mode] if mode != "probe" else 0
+    if dbg.peek(p, addr, 1) != bytes([want]):
+        raise SystemExit("mode did not settle; inspect status before retrying")
+    print("probe consumed; quiet" if mode == "probe" else mode)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=("status", "load", "unload"))
+    ap.add_argument("action", choices=("status", "load", "unload", "msg-auth", "msg-revoke", *MODES))
     ap.add_argument("--port", default="/dev/ttyUSB0")
     ap.add_argument("--image", type=Path, default=ROOT / "work/link0/link0.bin")
     args = ap.parse_args()
     p = open_port(args.port)
     try:
-        if args.action == "load":
-            load(p, args.image.read_bytes())
+        if args.action in MODES:
+            set_mode(p, args.image, args.action)
+        elif args.action == "msg-auth":
+            msg_command(p, b"M")
+        elif args.action == "msg-revoke":
+            msg_command(p, b"D")
+        elif args.action == "load":
+            load(p, args.image)
         elif args.action == "unload":
-            idle_checks(p)
-            unload(p)
+            idle_checks(p, image=args.image)
+            unload(p, args.image)
         status(p, args.image.with_suffix(".elf"))
     finally:
         p.close()

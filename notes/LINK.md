@@ -2,8 +2,8 @@
 
 The XIAO ESP32-C5 on the MAIN debug pads ([wiring](HARDWARE.md#xiao-esp32-c5-wired-test))
 receives a framed stream on SCI4. Version 0 runs from the `link0` RAM module and
-is outbound only. The resident link in a future MAIN build keeps this framing
-and adds the inbound direction. See [ROADMAP](ROADMAP.md) E.6.
+is outbound only. The link1 RAM build adds a narrow return channel.
+The proposed resident transport is separate. See [ROADMAP](ROADMAP.md) E.6.
 
 ## Framing (v0)
 
@@ -61,8 +61,8 @@ reply, and enables the tick last. Unload clears the module pointer first.
 If SCI4 was left mid-burst, unload stops it. MSTPCRB is little-endian in byte
 reads, so the SCI4 module-stop bit is bit 3 of `0x80017`.
 
-A real power cycle drops link0. A XIAO that stays powered while the radio is
-off back-powers MAIN ([RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault)).
+Removing both supplies dropped link0. Radio DC removal alone left RAM
+intact in one test. The current path is unverified ([RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault)).
 
 ## Live result, 2026-12-13
 
@@ -73,6 +73,211 @@ screen: the APRS side with Last Heard and the radar, the SUB repeater memory,
 the clock and the soft keys. Host tests: `hardware/xiao-kiss/test_link.c`
 covers cold convergence, sparse edits, END and ESC in data, a rebooted
 receiver, AX.25 priority, stats, the untyped stream and SCI4 contention.
+
+## link1 RAM build · duplex status
+
+This opt-in build shares the v0 sender. It adds a single typed exchange
+on the existing 9600 8N1 wires. It uses neither DTC nor new permanent RAM.
+The first byte is type 09, followed by a kind and a big-endian u32 poll
+sequence. Only kind 2 includes one more byte.
+
+| Kind | Direction | Meaning |
+|---|---|---|
+| 1 | MAIN → XIAO | Poll with current service pass number |
+| 2 | XIAO → MAIN | Same sequence plus BLE subscribed flag (0 or 1) |
+| 3 | MAIN → XIAO | Receipt confirming the one accepted reply |
+
+In mirror mode MAIN polls every 2,260 passes when AX.25 allows it. Replies
+must pass the SLIP, CRC, length, kind, subscription range and sequence
+checks within 1,000 passes. Duplicate replies cannot trigger another
+receipt. No debug parser, memory write, key, tune or RF request can be
+selected by the peer. CRC and sequence protect integrity and freshness,
+not authentication.
+
+The XIAO replies at most twice per second. The app uses open-drain D6
+for a paced response, then disables output. CP326 supplies the idle bias.
+The pin's behavior during boot and off-state leakage need independent
+electrical qualification. The foreground receiver is deliberately slow.
+UART errors reset the partial frame and the next poll resynchronizes.
+
+`/api/status` reports `return_path.polls` (sampled at STATS),
+`receipts` and `age_ms`. Receipts may lead the sampled polls by one.
+A zero receipt count means there is no round-trip evidence. A receipt
+confirms serial traffic only. The phone can be disconnected.
+
+From the root, build and test in an isolated directory:
+
+```sh
+out="$PWD/work/duplex"
+mkdir -p "$out"
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DLINK_DUPLEX \
+  hardware/xiao-kiss/test_link.c -o "$out/test" && "$out/test"
+make -C target/modules BUILD="$out/quiet" "$out/quiet/link1.bin"
+python3 tools/link0.py status --image "$out/quiet/link1.bin"
+```
+
+The revised 2,952-byte build starts in **quiet** mode. Commands replace
+`status` above. Each uses RTS05 briefly and requires the same local image.
+
+| Command | Effect |
+|---|---|
+| `quiet` | New AX.25 packets only. No background display, stats or polls. |
+| `probe` | One poll, then return to quiet. Check the accepted and receipt counters. |
+| `mirror` | Display, periodic stats and ongoing return-path checks plus AX.25. |
+| `status` | Read counters. This itself creates USB serial traffic. |
+
+In quiet mode the web radio indicator ages to waiting and the display
+can show an old snapshot. A disabled SCI4 between packets is expected.
+Use `load` or `unload` in place of `status` with the same image and
+matching ELF. The loader verifies the installed tick before clearing P05
+input enable. Use one owner of RTS05. MAIN 1.83 clears the RAM module
+pointer on integrated reset, so load again after a restart.
+
+**Build evidence, 2026-12-14.** Base eb9599e with local duplex changes.
+RX GCC 15.2.0 produced the initial 2,924-byte module in work/duplex/rx. Hook
+1D195 and all allocated bytes matched the ELF. Both v0 and duplex host
+tests passed with address and undefined-behavior sanitizers. Tests include
+corruption, replay, recovery from UART error and clock removal. ESP-IDF
+6.1.1 built link1-01 with the previous SDK configuration and partition
+table. The device accepted the app over Wi-Fi, moved ota_0 → ota_1 and
+confirmed valid. SHA-256 values relative to private work/duplex:
+
+```text
+ecea1a0da741774917037d8ac985efd59a1ac1d7aeedaf7aaa22e82209b6ad60  rx/link1.bin
+e6accd694d658f7e9402fbc7e8484aca6b4b7b710e87361d217ca969fdc931dd  quiet/link1.bin
+079a33fbbe9ca726a5e8e3019424800d361e1793d30e595be57546b40ba67d34  build/xiao_kiss.bin
+3d02c34311d4a21a0d5a72ae362051d5c95cfd75bcfa459adc90e5c3a7a43fed  sdkconfig
+```
+
+**Live 1.83 results, 2026-12-14.** The initial link1 build produced two
+XIAO receipts. The quiet-capable revision started with SCI4 stopped.
+One probe earned one receipt. A subsequent 30-second mirror run brought
+the revised module to 16 accepted replies, 0 UART errors, 0 invalid replies,
+595 display commits and 0 wire losses. The XIAO reported 18 receipts total,
+a complete mirror and 0 bad bodies. After quiet was selected the next
+sample showed SCR 00, SCI4 stopped and unchanged counters. No phone
+subscribed in this run. The receiver was off, so APRS forwarding in the
+revised quiet build has host coverage only.
+
+The owner reported longstanding electrical noise during the RTS05 upload
+before link1 activation and silence after the previous module was removed.
+This implicates activity outside the D6 reply alone. The coupling path,
+audibility during mirror-only operation and behavior with phone connected
+remain unresolved. Avoid continuous debug polling during listening tests.
+
+## Phone messaging (built, host-tested, not installed)
+
+APRSdroid addressed messages and acks reach RF through MAIN's existing
+runner. Every layer is opt-in and each layer re-checks the request. Code:
+`hardware/xiao-kiss/main/phone_msg.h`, `link0.c` built with `-DLINK_MSG`
+(`link2.bin`), `target/link_msg.h`, `target/aprs_message.c`, and
+`beacon_run.c` built with `-DLINK_MSG`.
+
+**Opt-ins.** Off at each of these layers means nothing is offered or sent.
+
+| Layer | Off by default | On |
+|---|---|---|
+| XIAO build | `PHONE_MSG_TX` 0: phone writes are counted and discarded | Offers parsed messages on MAIN polls |
+| MAIN build | Without `-DLINK_MSG`, standalone CFW has no mailbox reader and no message frames | The runner consumes the mailbox |
+| Radio, local | Never authorized at boot or after DISARM, a fault or 30 minutes | `tools/link0.py msg-auth` queues runner command `M` over RTS05 |
+
+The phone, the XIAO and the module cannot authorize. Quiet link2 polls only
+while the resident reports authorization. Without it, SCI4 carries APRS
+only.
+
+**Path.** The phone writes KISS. The XIAO accepts a port 0 data frame with
+an AX.25 UI header and `:ADDRESSEE:text{id` or `:ADDRESSEE:ackid`. It drops
+positions, status, telemetry, `rej`, `{MM}AA` reply acks, non-printable
+text, `| ~ {`, more than 67 characters, other KISS commands and partial
+frames. A BLE session change resets the parser. The outbox holds four
+entries for at most 120 s and drops duplicate pending entries. It answers a
+poll with one OFFER, structured fields only and never a frame, paced at
+about 3.5 ms per byte. With no RESULT it offers the same `req_id` again
+after 3 s. After BUSY or RATE it backs off 5 s. One request is in flight at
+a time.
+
+The module accepts an OFFER only within 3,000 passes of its own poll and
+with the poll sequence echoed, an exact length and a CRC. It writes the
+mailbox (`0x1E700`, `struct link_msg_box`) only if the mailbox holds no
+offered or accepted request. Otherwise it answers BUSY itself. It reports
+each resident verdict as a RESULT.
+
+**Resident checks.** The resident runs these checks every step. It reads
+the mailbox only while `MOD_PTR` is `0x1D000` with an `RMOD`/`RMU1`
+header, so never while `update-entry` owns the window.
+
+1. Local authorization is current.
+2. The mailbox CRC matches.
+3. Fields validate. The source is this station's base call with any SSID,
+   so ACKs reach the phone's call. The addressee is 1–9 characters of
+   `A-Z 0-9 -`, not `BLN*`/`NWS*` and not ourselves. The msgid is 0–5
+   alphanumerics. Text is 1–67 characters of printable ASCII without `| ~ {`.
+   An ack has an id and no text.
+4. The runner is idle with no pending, manual or message work, and it has
+   a valid APRS TX owner and settings.
+5. At least 5 s have passed since our last transmission.
+6. The same request was not accepted in the last 25 s. APRS retries
+   arrive after at least 30 s and pass.
+7. The token bucket allows it: a burst of 3, refilled one per 20 s.
+
+Accepted requests set `BEACON_MESSAGE` on the single pending opportunity.
+They pass every existing gate except GPS: band, frequency, voice, carrier on
+both bands, clear qualification, coordinator RX stop, re-check at ROUTE,
+the 1.8 s burst bound and release. The frame uses the station's tocall and
+path with the validated source. It is staged with `manual_policy` 2, which
+only `aprs_dynamic_begin_fresh` (the runner) accepts. The RAM-module API
+refuses it.
+
+**Outcomes.** Results are SENT or FAILED (cancelled, interrupted or
+faulted). There is no retry inside the radio: the phone's APRS retry
+decides, and a failed request is forgotten for duplicate purposes. A queued
+message is cancelled by DISARM, unload, a mailbox overwrite (the replacing
+offer is refused too), an owner or band change, or a fault. A fault also
+revokes authorization. `M` is refused without a TX owner. The coordinator
+`tx_due`, the UI quiescent check and `update-entry` treat a pending message
+like a manual beacon.
+
+**Range.** Resident state is 48 bytes at `0x1C4C0`, between slot metadata
+and packed symbols (asserted in `layout.h`). The mailbox at `0x1E700` is
+checked against the display shadow, the `update-entry` budget
+`0x1E400–0x1E5FF` (enforced by its build) and the window end.
+`tools/link0.py unload` invalidates the mailbox before clearing the module
+pointer.
+
+**Delivery status.** APRSdroid's `BLE OK` means the XIAO took the bytes.
+The XIAO web status (`phone_msg`) and serial log show offered, accepted,
+sent, failed, rejected and reasons. Only a returning ACK proves delivery.
+
+**Tests (host only; no device, RF or flash):**
+- `target/test_aprs_message.c`: validation and identity, frames decoded
+  back from NRZI, duplicate vs retry, rate, and the unchanged position
+  frame.
+- `target/service/test_msgtx.c`: the runner and coordinator with mocked RF
+  and the real TGI3A ISR. Covers off by default, authorization and
+  expiry, carrier wait without GPS, module-API refusal, cancel, unload,
+  utility ownership, PTT, fault, minimum gap and no auto-beacons.
+- `hardware/xiao-kiss/test_msg.c` (`-DLINK_DUPLEX -DLINK_MSG`): phone KISS
+  through the outbox and link2 into the mailbox, checked by the resident's
+  CRC and validation, with RESULT back. Covers corruption, stale window,
+  BUSY backoff, expiry and the quiet stop.
+- `tests/test_link_loader.py`: mailbox invalidation order.
+
+**Builds.** Isolated, not installed:
+- `make -C target/modules BUILD=… …/link2.bin` builds the 3,624-byte
+  module, ending at `1DE28`.
+- `firmware.mk EXTRA_CPPFLAGS=-DLINK_MSG` builds the resident at 57,456
+  bytes against 54,780 without it. RX `.bss` is unchanged.
+- ESP-IDF builds the XIAO firmware with `PHONE_MSG_TX` 0 and 1.
+
+**Remaining live checks:**
+- Offer pacing against the real foreground loop rate (UART errors and
+  `offer_invalid`).
+- An authorized message on the dummy load, decoded by Dire Wolf.
+- An ACK round trip with a second station.
+- DISARM and PTT cancellation on the radio.
+- `update-entry` after `unload` with the mailbox live.
+- Building a 1.84 candidate through `build_integrated.py` without
+  overwriting the 1.83 release outputs.
 
 ## Resident link v1 (proposal, not built)
 
@@ -123,9 +328,9 @@ flashing stays on the DATA jack (stock QUICK updater).
 reset) and a resident display/APRS streamer, so link0 retires.
 
 **Order, each step proven before the next:**
-1. D6 Schottky diode, cathode to the XIAO. Measure CP326 rise time to set
-   the maximum baud. Until then, stay at 38,400.
-2. `link1` RAM module spike: DTC TX at 153,600 carrying the v0 stream, then
+1. Measure off-state behavior and CP326 rise time before choosing isolation
+   or raising the baud rate. Both directions passed short tests at 9600.
+2. Separate high-speed RAM experiment: DTC TX at 153,600 carrying the v0 stream, then
    DTC RX echo. No flash, the same idle checks as link0.
 3. STATE field map from live RAM reads (read-only), with a host-side decoder.
 4. MAIN 1.83: resident link, DBG over SCI4, Remote gate, the RX_FAULT fixes.

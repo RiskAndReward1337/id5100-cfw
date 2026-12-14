@@ -35,6 +35,10 @@
 #include "aprs_gps.h"
 #include "aprs_channel.h"
 #include "settings/runtime.h"
+#ifdef LINK_MSG
+#include "aprs_message.h"
+#include "link_msg.h"
+#endif
 #endif
 
 /* 0x1C304..0x1C3FF is free in the version-2 pool: the baud parameter ends at
@@ -151,6 +155,16 @@ static void call(uint32_t fn) { ((void (*)(void))fn)(); }
 #endif
 #ifndef BEACON_RUN_STATE_ADDR
 #define BEACON_RUN_STATE_ADDR APRS_STATE_ADDRESS
+#endif
+#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+#ifdef BEACON_HOST_TEST
+#define MSG_RAM(a) (beacon_test_ram + (a))
+#else
+#define MSG_RAM(a) ((uint8_t *)(a))
+#endif
+#define MSG_STATE ((struct link_msg_state *)MSG_RAM(LINK_MSG_STATE_ADDR))
+#define MSG_BOX ((volatile struct link_msg_box *)MSG_RAM(LINK_MSG_BOX_ADDR))
+#define MSG_MIN_GAP_MS 5000u   /* after our own last transmission */
 #endif
 
 /* Make armed state visible with no laptop: on first run, if nothing else has
@@ -320,8 +334,9 @@ static int pending_ready(uint32_t now)
         reason = WAIT_FREQUENCY;
     else if (!idle_ok() || !aprs_settings_tx_ok()) reason = WAIT_VOICE;
     else if (channel_busy()) reason = WAIT_CHANNEL;
-    else if (!snapshot(&in) || aprs_position_verdict(&in, 0, &manual) != APRS_ALLOWED || manual)
-        reason = WAIT_GPS;
+    else if (!(r->flags & BEACON_MESSAGE) &&
+             (!snapshot(&in) || aprs_position_verdict(&in, 0, &manual) != APRS_ALLOWED || manual))
+        reason = WAIT_GPS;   /* a phone message carries no position */
     if (reason) {
         r->reserved = reason;
         r->flags &= (uint16_t)~(BEACON_CLEAR | BEACON_READY);
@@ -341,6 +356,136 @@ static int pending_ready(uint32_t now)
     r->reserved = WAIT_RESOURCE;
     return 1;
 }
+#endif
+#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+/* Phone APRS messaging (target/link_msg.h, notes/LINK.md "Phone messaging").
+ * The mailbox is module memory: read it only while a RAM module owns the
+ * window. update-entry and other utilities run with no module loaded. */
+static int msg_module_loaded(void)
+{
+    if (rd32(MODULE_PTR) != MODULE_LO) return 0;
+    return rd8(MODULE_LO) == 'R' && rd8(MODULE_LO + 1u) == 'M' &&
+        ((rd8(MODULE_LO + 2u) == 'O' && rd8(MODULE_LO + 3u) == 'D') ||
+         (rd8(MODULE_LO + 2u) == 'U' && rd8(MODULE_LO + 3u) == '1'));
+}
+static int msg_box_live(void)
+{
+    return msg_module_loaded() && MSG_BOX->magic == LINK_MSG_BOX_MAGIC;
+}
+static void msg_copy(struct link_msg_req *q)
+{
+    unsigned i;
+    for (i = 0; i < sizeof *q; ++i) ((uint8_t *)q)[i] = ((volatile uint8_t *)&MSG_BOX->req)[i];
+}
+/* The message in flight is over: report it once, never retry it ourselves. */
+static void msg_finish(uint8_t state, uint8_t result)
+{
+    struct link_msg_state *m = MSG_STATE;
+    RUN->flags &= (uint16_t)~BEACON_MESSAGE;
+    if (!m->active) return;
+    m->active = 0;
+    if (state == LINK_BOX_SENT) { if (m->sent < 0xffu) ++m->sent; }
+    else aprs_message_forget(m, m->hash);   /* its retry is not a duplicate */
+    if (msg_box_live() && MSG_BOX->req_id == m->req_id && MSG_BOX->state == LINK_BOX_ACCEPTED) {
+        MSG_BOX->result = result;
+        MSG_BOX->state = state;
+    }
+}
+static void msg_reject(uint8_t result)
+{
+    MSG_BOX->result = result;
+    MSG_BOX->state = LINK_BOX_REJECTED;
+    if (MSG_STATE->rejected < 0xffu) ++MSG_STATE->rejected;
+}
+/* Consume one offer per step. Every check is repeated here, whatever the
+ * module or the XIAO decided: authorization, CRC, fields, identity, an idle
+ * runner with a valid APRS TX owner, duplicates and rate. */
+static void msg_poll(uint32_t now)
+{
+    volatile struct beacon_status *r = RUN;
+    volatile struct beacon_status_timed *tm = (volatile struct beacon_status_timed *)r;
+    struct link_msg_state *m = MSG_STATE;
+    struct link_msg_req q;
+    struct aprs_call src;
+    unsigned code;
+    uint32_t h;
+    if (m->magic != LINK_MSG_STATE_MAGIC) aprs_message_gate_reset(m, now);
+    if (m->authorized && !aprs_message_authorized(m, now)) m->authorized = 0; /* expired */
+    if (m->active && r->phase == BEACON_PHASE_IDLE &&
+        (!(r->flags & BEACON_MESSAGE) || !msg_box_live() || MSG_BOX->req_id != m->req_id ||
+         MSG_BOX->state != LINK_BOX_ACCEPTED)) {
+        /* Cancelled while queued: flags cleared elsewhere, module unloaded, or
+         * the mailbox no longer holds the request we accepted. A module that
+         * overwrote it broke the protocol: its new offer is refused too, so a
+         * queued message can never be swapped for another one. */
+        int replaced = msg_box_live() && MSG_BOX->req_id != m->req_id;
+        msg_finish(LINK_BOX_FAILED, LINK_MSG_CANCELLED);
+        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY);
+        r->reserved = WAIT_NONE;
+        if (replaced && MSG_BOX->state == LINK_BOX_OFFERED) { msg_reject(LINK_MSG_BUSY); return; }
+    }
+    if (!msg_box_live() || MSG_BOX->state != LINK_BOX_OFFERED) return;
+    if (!aprs_message_authorized(m, now)) { msg_reject(LINK_MSG_UNAUTHORIZED); return; }
+    msg_copy(&q);
+    if (MSG_BOX->crc != aprs_message_crc(&q)) { msg_reject(LINK_MSG_INVALID); return; }
+    code = aprs_message_validate(&q, &aprs_settings_active()->packet.source, &src);
+    if (code != LINK_MSG_OK) { msg_reject((uint8_t)code); return; }
+    if (m->active || r->phase != BEACON_PHASE_IDLE ||
+        (r->flags & (BEACON_PENDING | BEACON_MANUAL | BEACON_MESSAGE)) ||
+        !tx_owner_valid() || !aprs_settings_tx_ok()) { msg_reject(LINK_MSG_BUSY); return; }
+    if (r->frames && (uint32_t)(now - tm->last_tx_ms) < MSG_MIN_GAP_MS) { msg_reject(LINK_MSG_RATE); return; }
+    h = aprs_message_hash(&q);
+    code = aprs_message_admit(m, h, now);
+    if (code != LINK_MSG_OK) { msg_reject((uint8_t)code); return; }
+    aprs_message_remember(m, h, now);
+    m->active = 1;
+    m->hash = h;
+    m->req_id = MSG_BOX->req_id;
+    MSG_BOX->result = LINK_MSG_OK;
+    MSG_BOX->state = LINK_BOX_ACCEPTED;
+    request_owner = aprs_owner;
+    r->flags |= BEACON_MESSAGE;
+    r->next_slot = now;
+}
+/* Build the accepted message into the staged slot. It is re-read and re-checked
+ * against what was accepted (CRC, hash) every time, as publish_measured re-reads
+ * the fix; a changed mailbox builds nothing. */
+static int publish_message(void)
+{
+    struct link_msg_state *m = MSG_STATE;
+    struct link_msg_req q;
+    struct aprs_config cfg;
+    struct aprs_packet *p = RUN_PACKET;
+    unsigned i;
+    uint16_t crc;
+    if (!m->active || !msg_box_live() || MSG_BOX->req_id != m->req_id ||
+        MSG_BOX->state != LINK_BOX_ACCEPTED) return 0;
+    msg_copy(&q);
+    if (MSG_BOX->crc != aprs_message_crc(&q) || aprs_message_hash(&q) != m->hash) return 0;
+    cfg = aprs_settings_active()->packet;
+    if (!aprs_message_build(&q, &cfg, p) || p->verdict != APRS_ALLOWED ||
+        p->frame_len < 18u || p->symbol_count == 0u) return 0;
+    SLOT->magic = 0;
+    SLOT->staged_pass = rd32(0x1c300u);
+    SLOT->symbols = p->symbol_count;
+    SLOT->frame_len = (uint8_t)p->frame_len;
+    SLOT->manual = 0;
+    SLOT->manual_policy = APRS_SLOT_MESSAGE;
+    for (i = 0; i < sizeof SLOT->input; ++i) ((volatile uint8_t *)&SLOT->input)[i] = 0;
+    for (i = 0; i < p->frame_len; ++i) wr8(APRS_SLOT_FRAME + i, p->frame[i]);
+    for (i = 0; i < (p->symbol_count + 7u) / 8u; ++i) wr8(APRS_SLOT_PACKED + i, p->packed[i]);
+    crc = aprs_crc16(p->packed, (p->symbol_count + 7u) / 8u);
+    SLOT->checksum_hi = (uint8_t)(crc >> 8);
+    SLOT->checksum_lo = (uint8_t)crc;
+    SLOT->magic = APRS_SLOT_MAGIC;
+    return 1;
+}
+static int publish_next(void)
+{
+    return (RUN->flags & BEACON_MESSAGE) ? publish_message() : publish_measured();
+}
+#elif defined(INTEGRATED_BUILD)
+static int publish_next(void) { return publish_measured(); }
 #endif
 #ifdef INTEGRATED_BUILD
 /* Fault recovery. Only a key timeout is pre-RF: stock never reported keyed,
@@ -405,8 +550,12 @@ static void run_fault(uint8_t fault)
     r->phase = BEACON_PHASE_FAULT;
     r->fault = fault;
     r->armed = 0;
+#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+    msg_finish(LINK_BOX_FAILED, LINK_MSG_CANCELLED);
+    MSG_STATE->authorized = 0;   /* a fault ends phone messaging until 'M' again */
+#endif
 #ifdef INTEGRATED_BUILD
-    r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
+    r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
     r->reserved = WAIT_NONE;
 #endif
 }
@@ -422,6 +571,9 @@ static void interrupt_beacon(uint32_t now, int voice)
     r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY);
     r->flags |= BEACON_INTERRUPTED;
     r->reserved = voice ? WAIT_VOICE : WAIT_GPS;
+#ifdef LINK_MSG
+    msg_finish(LINK_BOX_FAILED, LINK_MSG_INTERRUPTED);
+#endif
     r->started = now;
     r->phase = BEACON_PHASE_RELEASE;
 }
@@ -439,10 +591,24 @@ static void key_watch(uint32_t pass)
     if ((cmd == 'A' || cmd == 'D') && r->phase == BEACON_PHASE_FAULT && tx_path_idle())
         clear_fault(pass);
     if (cmd == 'D') retry_armed = 0;
+#ifdef LINK_MSG
+    /* 'M' is local authorization for phone messaging: written only over the
+     * debug cable (tools/link0.py msg-auth), never by the link module or the
+     * phone. It lasts LINK_MSG_AUTH_MS; DISARM, a fault or a restart ends it. */
+    if (MSG_STATE->magic != LINK_MSG_STATE_MAGIC) aprs_message_gate_reset(MSG_STATE, pass);
+    if (cmd == 'M' && r->phase != BEACON_PHASE_FAULT && tx_owner_valid() && aprs_settings_tx_ok()) {
+        MSG_STATE->authorized = 1;
+        MSG_STATE->auth_until_ms = pass + LINK_MSG_AUTH_MS;
+    }
+    if (cmd == 'D') {
+        MSG_STATE->authorized = 0;
+        if (r->phase == BEACON_PHASE_IDLE) msg_finish(LINK_BOX_FAILED, LINK_MSG_CANCELLED);
+    }
+#endif
     if (!tx_owner_valid() || request_owner != aprs_owner) {
         retry_armed = 0;
         r->armed = 0;
-        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
+        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
         r->reserved = WAIT_NONE;
     }
     if (cmd == 'A' && r->phase == BEACON_PHASE_IDLE && tx_owner_valid() && aprs_settings_tx_ok()) {
@@ -450,9 +616,10 @@ static void key_watch(uint32_t pass)
         r->armed = pass ? pass : 1u; r->next_slot = pass;
     } else if (cmd == 'D') {
         r->armed = 0;
-        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
+        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
         r->reserved=WAIT_NONE;
-    } else if (cmd == 'N' && r->phase==BEACON_PHASE_IDLE && tx_owner_valid() && aprs_settings_tx_ok() &&
+    } else if (cmd == 'N' && r->phase==BEACON_PHASE_IDLE && !(r->flags & BEACON_MESSAGE) &&
+               tx_owner_valid() && aprs_settings_tx_ok() &&
                (!r->frames || (uint32_t)(pass-((volatile struct beacon_status_timed *)r)->last_tx_ms)>=30000u)) {
         request_owner = aprs_owner;
         r->flags |= BEACON_MANUAL;
@@ -523,6 +690,9 @@ void aprs_run_step(void)
 #ifdef INTEGRATED_BUILD
         run_now = retry_since = retry_window = 0; retry_armed = retry_count = 0;
         request_owner = APRS_NONE;
+#ifdef LINK_MSG
+        aprs_message_gate_reset(MSG_STATE, now_ms);   /* restart: unauthorized, nothing in flight */
+#endif
 #endif
         r->rev = RUN_REV;
 #ifdef BEACON_TIMED
@@ -553,7 +723,7 @@ void aprs_run_step(void)
             else {
                 r->armed = 0; r->phase = BEACON_PHASE_FAULT; r->fault = fault;
 #ifdef INTEGRATED_BUILD
-                r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
+                r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
                 r->reserved = WAIT_NONE;
 #endif
             }
@@ -566,19 +736,22 @@ void aprs_run_step(void)
     run_now = pass;
 #endif
     key_watch(pass);
+#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+    msg_poll(pass);
+#endif
 #ifdef INTEGRATED_BUILD
     if (r->phase == BEACON_PHASE_FAULT) fault_retry(pass);
 #endif
     if (r->phase == BEACON_PHASE_FAULT) return;
 #ifdef INTEGRATED_BUILD
-    if (!r->armed && !(r->flags & BEACON_MANUAL)) {
-        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
+    if (!r->armed && !(r->flags & (BEACON_MANUAL | BEACON_MESSAGE))) {
+        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
         r->reserved = WAIT_NONE;
     }
 #endif
 #ifdef INTEGRATED_BUILD
     r->interval=(uint32_t)aprs_settings_active()->interval_s*1000u;
-    if (!r->armed && !(r->flags & BEACON_MANUAL) && r->phase == BEACON_PHASE_IDLE) return;
+    if (!r->armed && !(r->flags & (BEACON_MANUAL | BEACON_MESSAGE)) && r->phase == BEACON_PHASE_IDLE) return;
 #else
     if (!r->armed && r->phase == BEACON_PHASE_IDLE) return;
 #endif
@@ -607,7 +780,7 @@ void aprs_run_step(void)
         if (!pending_ready(pass)) return;
         if (tx_permitted != SERVICE_TX_ALLOWED) return;
         /* Fresh snapshot and all gates are checked again after RX acknowledges stop. */
-        if (!publish_measured()) {
+        if (!publish_next()) {
             r->reserved = WAIT_GPS;
             r->flags &= (uint16_t)~(BEACON_CLEAR | BEACON_READY);
             return;
@@ -675,7 +848,7 @@ void aprs_run_step(void)
         if (!keyed()) { run_fault(BEACON_FAULT_TX_LOST); return; }
         if (route_ready()) {
 #ifdef INTEGRATED_BUILD
-            if ((!r->armed && !(r->flags & BEACON_MANUAL)) || !publish_measured()) {
+            if ((!r->armed && !(r->flags & (BEACON_MANUAL | BEACON_MESSAGE))) || !publish_next()) {
                 interrupt_beacon(pass, 0);
                 return;
             }
@@ -716,6 +889,9 @@ void aprs_run_step(void)
             r->started = pass;
             r->phase = BEACON_PHASE_RELEASE;
             if (r->frames < 0xffffu) ++r->frames;
+#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+            msg_finish(LINK_BOX_SENT, LINK_MSG_OK);
+#endif
             return;
         }
         count = rd32(APRS_STATE_ADDRESS + 4u);

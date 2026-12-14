@@ -176,11 +176,12 @@ survives a restart that clears the receiver's software state:
    `quiescent()` fails, so `can_tune()` fails and APRS entry refuses
    on every side.
 
-**Cause of the dirty restart (confirmed 2026-12-13).** The XIAO
-back-powered the RX610 through D6→CP326. CP326 is pulled up to CP327
-(3.3 V), and D6 idles high. While the XIAO stayed powered, a radio DC
-pull kept RAM and DMA state alive, so there was never a real power-on
-reset. Removing XIAO power and radio DC together for 10 s cleared it.
+**What the power test established.** RAM and DMA state survived a
+radio DC pull with the XIAO powered. Removing both supplies for 10 s
+cleared the fault. We did not isolate either signal wire or measure
+off-state current. The bridge application disables GPIO11 (D6) and
+floats it after startup. Boot output remains possible. Neither the
+original restart trigger nor a specific back-power path is established.
 After that, `MOD_PTR` read 0, runner phase and fault read 0, ARX1 read
 ctl 1, state 1, adcsr `E3`, CMSTR1 `0001`, CMCR2 `00C0`, and the
 receiver decoded frames.
@@ -189,18 +190,35 @@ receiver decoded frames.
 does not clear the latch by itself, because `s->rx` stays
 `SERVICE_RX_FAULT` until the next restart.
 
-**Fixes to make:**
+**Recurrence and candidate fix (2026-12-14).** On 1.82 the runner again
+read 05/08, both DMA enables were set, CMT2 was stopped, and the link0
+RAM header remained at 1D000. The live descriptors matched side A:
+D2 source 88086, reload destination 1B800, D3 source 1B706, destination
+88090. The XIAO reported no link commits since its own restart.
 
-- `aprsrx`: `rx_set(0)` and `aprsrx_init` should stop sampler
-  hardware that matches our own setup even when `sampler_active` is
-  0. Match on DMAC2 DCTG = `adc_trigger(side)`, DMAC3 source =
-  `RXBLK+6`, and `ISELR030 == 2`. Don't blindly clear DMAC2/3:
-  `hw_start` refuses when they're busy because stock may own them.
-  Add a host MMIO test for "DEN set, sampler_active clear → rx_set(0)
-  succeeds".
-- Platform: clear `MOD_PTR` (pool `spare[1]`) on every reset. A RAM
-  module currently survives a restart and runs from boot. `mod_check`
-  only validates the hook addresses, not the image.
-- Hardware: put a series resistor and diode, or a powered-down-tolerant
-  buffer, on D6→CP326. Alternatively, power the XIAO from a switched
-  radio rail so it can't outlive the radio.
+The integrated receiver now checks both channel enables, trigger and
+address pairs, reload destination, stopped timer and interrupt routes
+before releasing a leftover sampler at init or stop. Foreign descriptors
+and a running timer fail closed. The regular platform entry already
+clears the module pointer. The post-QUICK integrated reset now clears it
+too, so a surviving module cannot run with stale peripheral state.
+
+Host MMIO tests cover both sides, a changed source, a running timer,
+and preservation of CMT3. The isolated RX GCC 15.2.0 service build with
+1.82 options and private includes from work/back-182 passed at eb9599e
+plus local changes. Payload SHA-256
+`d2146c85169946fbb9b19e047e926c09af22483b96a3ad442afd00b53fd39fe9`.
+The service build includes the same generated memory and PNW includes
+as 1.82. See STATUS for the separate installation record.
+
+**Live RAM recovery on MAIN 1.82.** No power cycle was required. The
+924-byte one-shot in private work/duplex/recover.c ran at 1E450, after
+the link0 shadow and below permanent RX state. It checked the installed
+service pointers, owner off, inactive TX, disarmed runner fault 05/08,
+stopped timer and exact side-A DMA signature. It ran the new sampler
+cleanup and reinitialized only the APRS service coordinator after
+verifying the stop. The utility returned zero. Both DEN bits, ISELR030
+and ISELR100 read zero. The service reported 01/03 (off, mode) while
+the runner still showed 05/08. The normal DISARM acknowledgement then
+returned phase and fault to zero. This tests the stop against real stale
+hardware. Startup and off-state power behavior are separate checks.

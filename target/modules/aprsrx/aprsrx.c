@@ -366,6 +366,27 @@ static int hw_stopped(void)
     return !(REG16(CMSTR1) & 1u) && !(REG8(D2C + 7) & 1u) && !(REG8(D3C + 7) & 1u);
 }
 
+#ifdef INTEGRATED_BUILD
+/* A warm startup can stop CMT2 and clear BSS without resetting DMA.
+ * Only reclaim the exact stopped-timer pair left by hw_start. Unknown
+ * ownership or a running timer must still fail the coordinator stop. */
+static void recover_sampler(void)
+{
+    uint32_t psw = irq_off();
+    unsigned side = REG32(D2) == AD0_ADDRA;
+    if (!(REG16(CMSTR1) & 1u) &&
+        (REG8(D2C + 7) & 1u) && (REG8(D3C + 7) & 1u) &&
+        REG32(D2C) == (0x700u | adc_trigger(side)) && REG32(D3C) == 0x703u &&
+        REG32(D2) == adc_data(side) && REG32(D2R + 4) == RING_ADDR &&
+        REG32(D3) == RXBLK_ADDR + 6u && REG32(D3 + 4) == adc_csr(side) &&
+        REG8(ISELR030) == 2u && REG8(adc_route(side)) == 2u) {
+        sampling_band = (uint8_t)side;
+        hw_stop(0);
+    }
+    irq_restore(psw);
+}
+#endif
+
 /* Receiver API for the coordinator (notes/APRS-SERVICE.md, target/service):
  * returns 1 only once the hardware is in the requested state. Disabling stops
  * the CMT trigger and both DMA channels (not CTL_HOLD) and drops a frame in
@@ -381,6 +402,9 @@ int aprsrx_rx_set(unsigned enabled)
         afsk_reset_link(&D);
         pend = 0;
     }
+#ifdef INTEGRATED_BUILD
+    else if (!hw_stopped()) recover_sampler();
+#endif
     return hw_stopped();
 }
 
@@ -513,6 +537,9 @@ void aprsrx_init(void)
     volatile struct rxblk *b = BLK;
 
     if (!inited) {
+#ifdef INTEGRATED_BUILD
+        if (!sampler_active && !hw_stopped()) recover_sampler();
+#endif
         afsk_init(&D);
         b->magic = RXBLK_MAGIC;
         b->ctl = CTL_RUN;

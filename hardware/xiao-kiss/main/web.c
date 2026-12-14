@@ -28,6 +28,7 @@
 #include "freertos/task.h"
 #include "frames.h"
 #include "link_rx.h"
+#include "phone_msg.h"
 #include "local_config.h"
 #include "web.h"
 
@@ -89,13 +90,34 @@ void web_head(const struct link_rx *r) {
     xSemaphoreGive(lock);
 }
 
+static atomic_uint receipt_ms, receipts, polls;
+void web_receipt(const struct link_rx *r) {
+    atomic_store(&receipts, r->receipts);
+    atomic_store(&receipt_ms, now_ms());
+}
+
 void web_link_stats(const struct link_rx *r) {
     if (!lock)
         return;
     xSemaphoreTake(lock, portMAX_DELAY);
+    atomic_store(&polls, r->polls);
     link_view.stats = r->stats;
     link_view.stats_seen = r->stats_seen;
     stats_at_ms = now_ms();
+    xSemaphoreGive(lock);
+}
+
+/* ---- phone messaging counters (bridge.c) ---- */
+static struct pout phone_view;
+static unsigned phone_dropped_view;
+static int phone_enabled_view;
+void web_phone_msg(const struct pout *o, unsigned dropped, int enabled) {
+    if (!lock)
+        return;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    phone_view = *o;
+    phone_dropped_view = dropped;
+    phone_enabled_view = enabled;
     xSemaphoreGive(lock);
 }
 
@@ -155,7 +177,8 @@ static esp_err_t get_status(httpd_req_t *r) {
     esp_ota_get_state_partition(run, &ost);
     const char *os = ost == ESP_OTA_IMG_VALID ? "valid" : ost == ESP_OTA_IMG_PENDING_VERIFY ? "pending"
                    : ost == ESP_OTA_IMG_NEW ? "new" : "undefined";
-    char buf[1024];
+    uint32_t confirmed = atomic_load(&receipt_ms);
+    char buf[1600];
     snprintf(buf, sizeof buf,
              "{\"ota_state\":\"%s\",\"uptime_ms\":%lu,\"frames\":%u,\"ble_subscribed\":%d,\"rssi\":%d,"
              "\"heap\":%lu,\"partition\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
@@ -163,7 +186,12 @@ static esp_err_t get_status(httpd_req_t *r) {
              "\"link\":{\"commits\":%lu,\"runs\":%lu,\"bad\":%lu,\"untyped\":%lu,\"head_seq\":%lu,"
              "\"complete\":%d,\"radio\":{\"seen\":%lu,\"age_ms\":%lu,\"ax_sent\":%lu,\"ax_lost\":%lu,"
              "\"runs\":%lu,\"commits\":%lu,\"refreshes\":%lu,\"wire_lost\":%lu}},"
-             "\"fb\":{\"count\":%lu,\"age_ms\":%lu}}",
+             "\"return_path\":{\"polls\":%u,\"receipts\":%u,\"age_ms\":%lu},"
+             "\"fb\":{\"count\":%lu,\"age_ms\":%lu},"
+             "\"phone_msg\":{\"enabled\":%d,\"queued\":%lu,\"offered\":%lu,\"accepted\":%lu,"
+             "\"sent\":%lu,\"failed\":%lu,\"rejected\":%lu,\"expired\":%lu,\"dropped\":%u,"
+             "\"not_message\":%lu,\"invalid\":%lu,\"dup\":%lu,\"full\":%lu,"
+             "\"last_state\":%u,\"last_result\":%u}}",
              os, (unsigned long)now_ms(), atomic_load(&frames_total), bridge_subscribed(), rssi,
              (unsigned long)esp_get_free_heap_size(), run ? run->label : "?", d->version, d->date,
              d->time, d->idf_ver, atomic_load(&ota_ok), atomic_load(&ota_fail),
@@ -173,7 +201,20 @@ static esp_err_t get_status(httpd_req_t *r) {
              (unsigned long)link_be32(link_view.stats.ax_sent), (unsigned long)link_be32(link_view.stats.ax_lost),
              (unsigned long)link_be32(link_view.stats.runs), (unsigned long)link_be32(link_view.stats.commits),
              (unsigned long)link_be32(link_view.stats.refreshes), (unsigned long)link_be32(link_view.stats.wire_lost),
-             (unsigned long)fb_count, (unsigned long)(fb_valid ? now_ms() - fb_at_ms : 0));
+             atomic_load(&polls), atomic_load(&receipts),
+             (unsigned long)(confirmed ? now_ms() - confirmed : 0),
+             (unsigned long)fb_count, (unsigned long)(fb_valid ? now_ms() - fb_at_ms : 0),
+             phone_enabled_view, (unsigned long)phone_view.queued, (unsigned long)phone_view.offered,
+             (unsigned long)phone_view.accepted, (unsigned long)phone_view.sent,
+             (unsigned long)phone_view.failed, (unsigned long)phone_view.rejected,
+             (unsigned long)phone_view.expired, phone_dropped_view,
+             (unsigned long)(phone_view.reasons[PMSG_NOT_MESSAGE] + phone_view.reasons[PMSG_NOT_UI] +
+                             phone_view.reasons[PMSG_NOT_DATA]),
+             (unsigned long)(phone_view.reasons[PMSG_BAD_CALL] + phone_view.reasons[PMSG_BAD_ADDRESSEE] +
+                             phone_view.reasons[PMSG_BAD_TEXT] + phone_view.reasons[PMSG_BAD_ID] +
+                             phone_view.reasons[PMSG_REJ]),
+             (unsigned long)phone_view.reasons[PMSG_DUP], (unsigned long)phone_view.reasons[PMSG_FULL],
+             phone_view.last_state, phone_view.last_result);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, buf);
 }

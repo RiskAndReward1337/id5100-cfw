@@ -30,7 +30,7 @@ uint32_t util_entry(void)
     }
 
     if (runner->phase != BEACON_PHASE_IDLE || runner->armed ||
-        (runner->flags & (BEACON_MANUAL | BEACON_PENDING)) || settings->save_requested ||
+        (runner->flags & (BEACON_MANUAL | BEACON_MESSAGE | BEACON_PENDING)) || settings->save_requested ||
         REG8(0x1c3f8u) || REG8(0x11d3bu) || (REG8(0x12422u) & 0x80u) ||
         REG8(0x11fddu) || (stock_flags(0x675u) & 0x80u) || (stock_flags(0x695u) & 0x80u)) {
         __asm__ volatile("mvtc %0,psw" :: "r"(psw) : "memory");

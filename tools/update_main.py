@@ -212,7 +212,10 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
     if trigger not in (b"1.54-E00", b"1.55-E00", b"1.56-E00", b"1.57-E00", b"1.58-E00",
                        b"1.59-E00", b"1.60-E00",
                        b"1.61-E00", b"1.62-E00", b"1.63-E00", b"1.64-E00", b"1.65-E00", b"1.66-E00", b"1.67-E00", b"1.68-E00",
-                       b"1.71-E00", b"1.73-E00", b"1.80-E00"):
+                       b"1.71-E00", b"1.73-E00", b"1.80-E00", b"1.82-E00",
+                       # 1.83: platform and update utility byte-identical to 1.82
+                       # (notes/STATUS.md). Run the non-writing check-entry first.
+                       b"1.83-E00"):
         raise ValueError(f"remote entry is unqualified for {trigger!r}")
     if trigger == candidate_main:
         raise ValueError("candidate and installed MAIN triggers match")
@@ -221,7 +224,7 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
     binary = utility.read_bytes()
     if not binary or len(binary) > ENTRY_SIZE or len(binary) % 4:
         raise ValueError("invalid update-entry utility size")
-    if trigger in (b"1.73-E00", b"1.80-E00"):
+    if trigger in (b"1.73-E00", b"1.80-E00", b"1.82-E00", b"1.83-E00"):
         # Use short RAM frames at 9600 baud. Always verify the entire
         # utility before requesting the one-shot reset.
         port.layout = dict(port.layout, read=32, write=32)

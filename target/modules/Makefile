@@ -103,9 +103,18 @@ $(BUILD)/update-entry.elf: util/update-entry.c util.ld ../platform/plat.h ../ser
 
 $(BUILD)/update-entry.bin: $(BUILD)/update-entry.elf
 	$(OBJCOPY) -I elf32-rx-be-ns -O binary $< $@
+	@# Budget 0x1E400..0x1E5FF: the link message box starts at 0x1E700 (target/link_msg.h).
+	@test $$(stat -c%s $@) -le 512 || { echo "update-entry.bin exceeds its 512-byte budget below the link message box" >&2; exit 1; }
+
+# Phone messaging transport (notes/LINK.md "Phone messaging"): link1 plus message offers.
+$(BUILD)/link2.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
+	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link2.map $< -o $@
 
 $(BUILD)/kissrx.elf: LDFLAGS += -Wl,-e,_tick
 $(BUILD)/kissrx.elf: kissrx/kissrx.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h
 
 $(BUILD)/link0.elf: LDFLAGS += -Wl,-e,_tick
 $(BUILD)/link0.elf: link0/link0.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h
+
+$(BUILD)/link1.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
+	$(CC) $(CFLAGS) -DLINK_DUPLEX $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link1.map $< -o $@

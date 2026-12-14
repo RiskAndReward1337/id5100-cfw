@@ -260,22 +260,30 @@ void aprs_beacon_reset(void)
 #include "aprs_gps.h"
 static uint8_t live_gps_read8(uint32_t a) { return MMIO8(a); }
 #endif
-static int packet_ready(int check_live)
+static int packet_ready_kind(int check_live, int allow_message)
 {
     volatile struct aprs_packet_slot *p = PACKET_SLOT;
     struct aprs_input staged, live;
     unsigned i, manual_staged, manual_live;
     const uint8_t *frame=(const uint8_t *)&MMIO8(APRS_SLOT_FRAME);
     const uint8_t *packed=(const uint8_t *)&MMIO8(APRS_SLOT_PACKED);
+    /* A phone message carries no position. Only the integrated runner may start
+     * one (it validated, authorized and gated it); the module API never can. */
+    int message = 0;
+#ifdef LINK_MSG
+    message = allow_message && p->manual_policy == APRS_SLOT_MESSAGE && !p->manual;
+#else
+    (void)allow_message;
+#endif
 
     if (p->magic != APRS_SLOT_MAGIC || p->symbols == 0 ||
         p->symbols > APRS_SYMBOL_MAX || p->frame_len < 18 || p->frame_len > APRS_FRAME_MAX ||
-        p->manual > 1 || p->manual_policy > 1 ||
+        p->manual > 1 || (p->manual_policy > 1 && !message) ||
         (uint32_t)(MMIO32(0x1c300u)-p->staged_pass) > 33900u) return 0;
     for (i=0; i<sizeof staged; ++i) ((uint8_t *)&staged)[i]=((volatile uint8_t *)&p->input)[i];
-    if (aprs_position_verdict(&staged,p->manual_policy,&manual_staged)!=APRS_ALLOWED ||
-        manual_staged!=p->manual) return 0;
-    if (check_live) {
+    if (!message && (aprs_position_verdict(&staged,p->manual_policy,&manual_staged)!=APRS_ALLOWED ||
+        manual_staged!=p->manual)) return 0;
+    if (check_live && !message) {
         /* The GPS age pair advances every tick, so it is deliberately not part of
          * the fingerprint.  What must still hold is that this frame is still true:
          * both snapshots pass the shared predicate with the same provenance and the
@@ -297,6 +305,11 @@ static int packet_ready(int check_live)
         (uint16_t)(frame[p->frame_len-2u]|((unsigned)frame[p->frame_len-1u]<<8))) return 0;
     return 1;
 }
+/* Position frames only: what the module API and the fixed path accept. */
+static int packet_ready(int check_live)
+{
+    return packet_ready_kind(check_live, 0);
+}
 /* RAM-orchestrator API (pinned by beacon.ld at 0xFFFCDD0C/0x10/0x14).
  * A module keys through the stock arbiter and enters the stock audio route,
  * then calls these; it never writes the cave and never needs our addresses. */
@@ -306,12 +319,12 @@ int aprs_dynamic_ready(void)
     return packet_ready(1);
 }
 
-static int dynamic_begin(uint8_t band, int check_live)
+static int dynamic_begin(uint8_t band, int check_live, int allow_message)
 {
     uint32_t psw;
     int ok;
 
-    if (!packet_ready(check_live))
+    if (!packet_ready_kind(check_live, allow_message))
         return 0;
     psw = irq_save();
     ok = aprs_fixed_begin(band);
@@ -325,14 +338,14 @@ static int dynamic_begin(uint8_t band, int check_live)
 __attribute__((used))
 int aprs_dynamic_begin(uint8_t band)
 {
-    return dynamic_begin(band, 1);
+    return dynamic_begin(band, 1, 0);
 }
 
 #ifdef INTEGRATED_BUILD
 /* Integrated runner only: it just published a coherent live fix this tick. */
 int aprs_dynamic_begin_fresh(uint8_t band)
 {
-    return dynamic_begin(band, 0);
+    return dynamic_begin(band, 0, 1);
 }
 #endif
 #else

@@ -13,6 +13,21 @@ void ble_store_config_init(void); /* NimBLE store/config, declared as in IDF ble
 #include "frames.h"
 #include "link_rx.h"
 #include "web.h"
+#include "esp_timer.h"
+#include "esp_rom_gpio.h"
+#include "rom/ets_sys.h"
+#include "freertos/stream_buffer.h"
+#include "local_config.h"
+#include "phone_msg.h"
+/* Phone -> radio messaging is a build-time opt-in (local_config.h). Off: phone
+ * writes are counted and discarded, exactly as before. On: MAIN still refuses
+ * every request until the radio is locally authorized ('M'). */
+#ifndef PHONE_MSG_TX
+#define PHONE_MSG_TX 0
+#endif
+static StreamBufferHandle_t phone_rx;
+static atomic_uint phone_dropped;
+#include "soc/gpio_sig_map.h"
 
 #define UUID(n)                                                                                    \
     BLE_UUID128_INIT(0xbb, 0x68, 0x1f, 0x96, 0xb0, 0x01, 0x49, 0xae, 0xc9, 0x46, 0x2a, 0xba, n, 0, \
@@ -27,6 +42,14 @@ int bridge_subscribed(void) { return (uint16_t)atomic_load(&session) != BLE_HS_C
 static int access_cb(uint16_t c, uint16_t a, struct ble_gatt_access_ctxt *ctx, void *arg) {
     if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR)
         return BLE_ATT_ERR_READ_NOT_PERMITTED;
+    if (PHONE_MSG_TX && phone_rx) {
+        uint8_t buf[512];
+        uint16_t n = OS_MBUF_PKTLEN(ctx->om);
+        if (n > sizeof buf || ble_hs_mbuf_to_flat(ctx->om, buf, sizeof buf, &n) ||
+            xStreamBufferSend(phone_rx, buf, n, 0) != n)
+            atomic_fetch_add(&phone_dropped, n); /* never block the BLE host */
+        return 0;
+    }
     atomic_fetch_add(&ignored, OS_MBUF_PKTLEN(ctx->om));
     return 0;
 }
@@ -122,7 +145,69 @@ static int deliver(unsigned id, uint8_t *buf, unsigned n) {
     }
     return 1;
 }
+/* Idle high comes from the radio pull-up. Never source a high on D6.
+ * Space bytes for the foreground RX610 poller (one RDR read per pass). Status
+ * replies keep the original 2-tick gap; message offers (~100 bytes) must fit
+ * the module's offer window, so they use a short busy gap instead. */
+static void send_to_main(const uint8_t *wire, unsigned n, unsigned gap_us) {
+    ESP_ERROR_CHECK(gpio_set_level(11, 1));
+    ESP_ERROR_CHECK(gpio_od_enable(11));
+    ESP_ERROR_CHECK(gpio_set_direction(11, GPIO_MODE_OUTPUT_OD));
+    /* gpio_set_direction selects plain GPIO. Route UART after that. */
+    esp_rom_gpio_connect_out_signal(11, U1TXD_OUT_IDX, false, false);
+    for (unsigned i = 0; i < n; i++) {
+        if (uart_write_bytes(UART_NUM_1, wire + i, 1) != 1 ||
+            uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(50)) != ESP_OK) break;
+        if (gap_us) ets_delay_us(gap_us);
+        else vTaskDelay(pdMS_TO_TICKS(10) + 1);
+    }
+    ESP_ERROR_CHECK(gpio_set_direction(11, GPIO_MODE_DISABLE));
+}
+static struct pout outbox;
+static uint32_t ms_now(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+static void reply_to_main(const struct link_rx *r) {
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (last && now - last < 500000) return;
+    last = now;
+    uint8_t wire[MAX_WIRE];
+    struct pout_entry *e = PHONE_MSG_TX ? pout_next(&outbox, ms_now()) : 0;
+    if (e) {
+        unsigned n = pout_offer(wire, r->challenge, &outbox, e, ms_now());
+        printf("phone msg: offer req %u (%s)\n", e->req_id, e->q.kind == LINK_MSG_ACK ? "ack" : "text");
+        send_to_main(wire, n, 2500);
+    } else {
+        send_to_main(wire, link_reply(wire, r, bridge_subscribed()), 0);
+    }
+    web_phone_msg(&outbox, atomic_load(&phone_dropped), PHONE_MSG_TX);
+}
+static struct pkiss pk;
+static void phone_bytes(void) {
+    uint8_t buf[128];
+    size_t n;
+    while (phone_rx && (n = xStreamBufferReceive(phone_rx, buf, sizeof buf, 0)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            const uint8_t *f;
+            unsigned len;
+            int r = pkiss_feed(&pk, buf[i], &f, &len);
+            if (r == PMSG_OK) {
+                r = pout_add_frame(&outbox, f, len, ms_now());
+                printf("phone msg: frame %u bytes -> %d\n", len, r);
+                web_phone_msg(&outbox, atomic_load(&phone_dropped), PHONE_MSG_TX);
+            } else if (r == PMSG_NOT_DATA) {
+                outbox.reasons[PMSG_NOT_DATA]++;
+            }
+        }
+    }
+}
+static void phone_reset(void) {
+    /* A new BLE session: drop any partial frame from the old one. */
+    if (phone_rx) xStreamBufferReset(phone_rx);
+    pkiss_reset(&pk);
+}
+
 void app_main(void) {
+    if (PHONE_MSG_TX) phone_rx = xStreamBufferCreate(2048, 1);
     ESP_ERROR_CHECK(gpio_set_direction(11, GPIO_MODE_DISABLE));
     ESP_ERROR_CHECK(gpio_set_pull_mode(11, GPIO_FLOATING));
     uart_config_t cfg = {.baud_rate = 9600,
@@ -163,8 +248,10 @@ void app_main(void) {
         uint8_t bytes[64];
         int n = uart_read_bytes(UART_NUM_1, bytes, sizeof bytes, pdMS_TO_TICKS(30));
         unsigned id = atomic_load(&session);
+        if (PHONE_MSG_TX) phone_bytes();
         if (prev != id) {
             p.active = 0;
+            phone_reset();
             prev = id;
             uart_flush_input(UART_NUM_1);
             continue;
@@ -185,6 +272,18 @@ void app_main(void) {
             }
             case LINK_EV_COMMIT:
                 web_head(&link);
+                break;
+            case LINK_EV_POLL:
+                reply_to_main(&link);
+                break;
+            case LINK_EV_MSG_RESULT:
+                pout_result(&outbox, link.msg_req_id, link.msg_state, link.msg_result, ms_now());
+                printf("phone msg: req %u state %u result %u\n", link.msg_req_id, link.msg_state,
+                       link.msg_result);
+                web_phone_msg(&outbox, atomic_load(&phone_dropped), PHONE_MSG_TX);
+                break;
+            case LINK_EV_RECEIPT:
+                web_receipt(&link);
                 break;
             case LINK_EV_STATS:
                 web_link_stats(&link);

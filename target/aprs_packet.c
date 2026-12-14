@@ -89,6 +89,25 @@ static int emit(struct aprs_packet *p, unsigned bit, unsigned *level)
 }
 static int flag(struct aprs_packet *p, unsigned *level)
 { unsigned i; for(i=0;i<8;++i) if(!emit(p,(0x7eu>>i)&1u,level)) return 0; return 1; }
+/* FCS, 40 opening flags, bit stuffing, NRZI and 3 closing flags; shared by
+ * every frame kind so they are encoded identically. */
+static int finish(struct aprs_packet *p)
+{
+    uint16_t crc; unsigned i,j,ones=0,level=1;
+    if (p->frame_len>APRS_FRAME_MAX-2) goto full;
+    crc=aprs_crc16(p->frame,p->frame_len); put(p,crc&255); put(p,crc>>8);
+    for(i=0;i<40;++i) if(!flag(p,&level)) goto full;
+    for(i=0;i<p->frame_len;++i) for(j=0;j<8;++j) {
+        unsigned bit=(p->frame[i]>>j)&1u;
+        if(!emit(p,bit,&level)) goto full;
+        if(bit) { if(++ones==5) { if(!emit(p,0,&level)) goto full; ones=0; } }
+        else ones=0;
+    }
+    for(i=0;i<3;++i) if(!flag(p,&level)) goto full;
+    return 1;
+full:
+    p->frame_len=0; p->symbol_count=0; p->verdict=APRS_PACKET_FULL; return 0;
+}
 unsigned aprs_position_verdict(const struct aprs_input *in, unsigned policy, unsigned *manual)
 {
     uint32_t aux=0; unsigned i,live;
@@ -108,7 +127,7 @@ unsigned aprs_position_verdict(const struct aprs_input *in, unsigned policy, uns
 int aprs_packet_build(const struct aprs_input *in, const struct aprs_config *c,
                       struct aprs_packet *p)
 {
-    uint32_t aux=0; uint16_t crc; unsigned i,j,manual,ones=0,level=1;
+    uint32_t aux=0; unsigned i,manual;
     zero(p,sizeof *p);
     if (!aprs_config_valid(c)) { p->verdict=APRS_BAD_CONFIG; return 0; }
     p->verdict=(uint8_t)aprs_position_verdict(in,c->no_fix_manual,&manual);
@@ -126,17 +145,23 @@ int aprs_packet_build(const struct aprs_input *in, const struct aprs_config *c,
     }
     if (c->comment[0]) { put(p,' '); for(i=0;i<24 && c->comment[i];++i) put(p,c->comment[i]); }
     if (p->manual) { static const char label[]=" NOFIX"; for(i=0;i<6;++i) put(p,label[i]); }
-    if (p->frame_len>APRS_FRAME_MAX-2) goto full;
-    crc=aprs_crc16(p->frame,p->frame_len); put(p,crc&255); put(p,crc>>8);
-    for(i=0;i<40;++i) if(!flag(p,&level)) goto full;
-    for(i=0;i<p->frame_len;++i) for(j=0;j<8;++j) {
-        unsigned bit=(p->frame[i]>>j)&1u;
-        if(!emit(p,bit,&level)) goto full;
-        if(bit) { if(++ones==5) { if(!emit(p,0,&level)) goto full; ones=0; } }
-        else ones=0;
-    }
-    for(i=0;i<3;++i) if(!flag(p,&level)) goto full;
+    if (!finish(p)) return 0;
     return p->verdict==APRS_ALLOWED;
-full:
-    p->frame_len=0; p->symbol_count=0; p->verdict=APRS_PACKET_FULL; return 0;
+}
+/* Addressed-message frame (aprs_message.c builds and validates `info`): the
+ * same header, FCS, flags, stuffing and NRZI as the position frame. */
+int aprs_info_frame_build(const struct aprs_config *c, const struct aprs_call *source,
+                          const uint8_t *info, unsigned info_len, struct aprs_packet *p)
+{
+    unsigned i;
+    zero(p,sizeof *p);
+    p->verdict=APRS_BAD_CONFIG;
+    if (!aprs_config_valid(c) || !call_ok(source) || !info_len) return 0;
+    address(p,&c->destination,0x80);
+    address(p,source,c->path_count ? 0 : 1);
+    for(i=0;i<c->path_count;++i) address(p,&c->path[i],i+1==c->path_count ? 1 : 0);
+    put(p,3); put(p,0xf0);
+    for(i=0;i<info_len;++i) if(!put(p,info[i])) { p->frame_len=0; p->verdict=APRS_PACKET_FULL; return 0; }
+    p->verdict=APRS_ALLOWED;
+    return finish(p);
 }

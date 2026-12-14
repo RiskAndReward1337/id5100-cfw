@@ -57,6 +57,29 @@ int main(void)
     assert(!REG8(ISELR098) && REG8(IER0C) == 0x10u);
     assert(REG8(AD0_ADCSR) == 0x82u && REG8(AD0_ADCSR + 1u) == 4u);
     assert(!REG16(CMSTR1) && !REG8(D2C + 7) && !REG8(D3C + 7));
+    REG8(IER0C) = 0;  /* release the simulated unrelated ADI2 owner */
+    for (unsigned side = 0; side < 2; ++side) {
+        aprs_owner = side;
+        assert(aprsrx_rx_set(1));
+        sampler_active = sampling_band = ad0_idle_channel = 0;
+        aprs_owner = APRS_NONE;
+        /* Never seize a running timer or a foreign DMA source. */
+        assert(!aprsrx_rx_set(0));
+        REG16(CMSTR1) = 2;
+        REG32(D3)++;
+        assert(!aprsrx_rx_set(0));
+        assert(REG8(D2C + 7) && REG8(D3C + 7) && REG8(ISELR030) == 2);
+        REG32(D3)--;
+        if (side) {
+            inited = 0;
+            aprsrx_init();
+            assert(hw_stopped());
+        }
+        assert(aprsrx_rx_set(0));
+        assert(!REG8(adc_route(side)) && !REG8(ISELR030));
+        assert(REG16(CMSTR1) == 2 && !REG8(D2C + 7) && !REG8(D3C + 7));
+        REG16(CMSTR1) = 0;
+    }
     puts("APRS sampler paths: A/B DMA, clocks, ownership, busy ADC and stop passed");
     return 0;
 }

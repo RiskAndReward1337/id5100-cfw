@@ -12,8 +12,8 @@ It skips old slots at startup and counts overwritten or invalid records.
 It sends one byte per available tick on SCI4 (CP322 to D7, 9600 8N1).
 The internal wire format uses SLIP escaping around AX.25 and a fresh
 CRC-16/X-25 in little-endian order. No interrupt vectors or DMA are changed.
-SCI4 returns to module stop after each burst or a stall. Avoid unloading
-mid-burst because removing the tick also removes its cleanup.
+The original kissrx module stops SCI4 after each burst. The display
+streamers keep it running and must be removed with tools/link0.py.
 
 The XIAO checks the CRC, strips it, and emits KISS port 0 data over
 BLE notifications, split at ATT MTU minus three. One client can subscribe,
@@ -22,7 +22,9 @@ across reboots and OTA. A phone holding a stale key triggers repeat
 pairing, which drops the old bond and re-pairs. Any nearby client can take
 the slot and see received frames.
 Writes are counted and discarded. There is no command interpreter or RF send
-path. D6 is disabled after app startup. Boot messages may
+path. The [link1 status exchange](../../notes/LINK.md#link1-ram-build--duplex-status)
+reports only the subscription flag and a sequence number to MAIN on D6.
+The app disables D6 between replies. Boot messages may
 still appear there during reset. UART congestion or a slow phone can drop
 packets. The USB log reports queueing, not phone delivery.
 
@@ -42,13 +44,13 @@ create it. The build fails without it.
 |---|---|
 | `GET /` | Leaflet map, heard list and raw log. AX.25/APRS decoding runs in the browser: uncompressed, compressed and Mic-E positions, objects, items and third-party frames. History is kept in that browser's `localStorage`. Map tiles and Leaflet load from the internet. |
 | `GET /api/frames?since=N` | Raw frames as hex from a 128-entry ring, with XIAO uptime timestamps |
-| `GET /api/status` | Uptime, frame count, BLE subscriber, RSSI, heap, running slot, build |
+| `GET /api/status` | Uptime, frame count, BLE subscriber, RSSI, heap, slot, build, return-path receipts and age |
 | `POST /api/ota` | Raw app image with `X-Token`. Rejects non-`xiao_kiss` images before writing. |
 | `GET /api/head?since=SEQ` | Last committed 0x444-byte head display block, as hex. Omitted when unchanged. |
 | `POST /api/head/fb` | 5,120-byte head framebuffer from `tools/headsim/live.py`, with `X-Token` and `X-Seq` |
 | `GET /api/head/fb?since=N` | That framebuffer raw, or 204 when unchanged. `X-Fb-Age` and `X-Behind` report freshness. |
 
-The radio side of the head mirror is the `link0` RAM module and its
+The radio side of the head mirror uses the `link0` or `link1` RAM module and its
 [protocol](../../notes/LINK.md). Run the renderer with
 `work/venv/bin/python tools/headsim/live.py --xiao <ip>`. The page draws a
 pixel-exact head screen above the heard list.
@@ -89,9 +91,8 @@ make -C target/modules BUILD="$out/rx" "$out/rx/kissrx.bin"
    Keep beaconing, iGate and frequency control off.
 2. Confirm the USB log reports subscription. Verify a synthetic escaped
    packet across multiple notifications using a bench fixture before RF.
-3. With MAIN 1.82-E00 disarmed, verify the debug port is free, the module
-   slot empty and SCI4 stopped. Use the repository module loader with
-   kissrx.bin. Confirm the receiver runs and compare a new station's
+3. With MAIN 1.82 or 1.83 disarmed, verify the debug port is free, the module
+   slot empty and SCI4 stopped. Load link1 using the linked instructions. Confirm the receiver runs and compare a new station's
    callsign and payload in APRSdroid with the radio's received record.
 4. Check disconnect and resubscription, slow-client drops, and range with
    the cover installed. Check that phone writes never reach MAIN.

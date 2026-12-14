@@ -13,9 +13,15 @@ struct link_rx {
     uint8_t gen, complete; /* complete: every byte was written since boot */
     struct link_stats stats;
     uint32_t stats_seen;
+    uint32_t polls, receipts;
+    uint8_t challenge[4], waiting;
+    uint16_t msg_req_id;       /* last LINK_T_MSG RESULT */
+    uint8_t msg_state, msg_result;
+    uint32_t msg_results;
 };
 
-enum { LINK_EV_NONE, LINK_EV_AX25, LINK_EV_COMMIT, LINK_EV_STATS };
+enum { LINK_EV_NONE, LINK_EV_AX25, LINK_EV_COMMIT, LINK_EV_STATS, LINK_EV_POLL, LINK_EV_RECEIPT,
+       LINK_EV_MSG_RESULT };
 
 static inline unsigned link_covered_all(const struct link_rx *r) {
     for (unsigned i = 0; i < LINK_BLOCK; i++)
@@ -63,6 +69,27 @@ static inline int link_rx_body(struct link_rx *r, const uint8_t *body, unsigned 
         if (!r->complete)
             r->complete = link_covered_all(r);
         return LINK_EV_COMMIT;
+    case LINK_T_HELLO:
+        if (len != 6) break;
+        if (body[1] == LINK_POLL) {
+            memcpy(r->challenge, body + 2, 4);
+            r->waiting = 1;
+            r->polls++;
+            return LINK_EV_POLL;
+        }
+        if (body[1] == LINK_RECEIPT && r->waiting && !memcmp(body + 2, r->challenge, 4)) {
+            r->waiting = 0;
+            r->receipts++;
+            return LINK_EV_RECEIPT;
+        }
+        break;
+    case LINK_T_MSG:
+        if (len != LINK_MSG_RESULT_LEN || body[1] != LINK_MSG_RESULT) break;
+        r->msg_req_id = (uint16_t)(body[2] << 8 | body[3]);
+        r->msg_state = body[4];
+        r->msg_result = body[5];
+        r->msg_results++;
+        return LINK_EV_MSG_RESULT;
     case LINK_T_STATS:
         if (len != 1 + sizeof(struct link_stats))
             break;
@@ -76,4 +103,11 @@ static inline int link_rx_body(struct link_rx *r, const uint8_t *body, unsigned 
 
 static inline uint32_t link_be32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static inline unsigned link_reply(uint8_t *wire, const struct link_rx *r, int subscribed) {
+    uint8_t b[6] = {LINK_REPLY};
+    memcpy(b + 1, r->challenge, 4);
+    b[5] = !!subscribed;
+    return encode_typed(wire, LINK_T_HELLO, b, sizeof b, 0, 0);
 }

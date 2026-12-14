@@ -39,7 +39,7 @@ static void snapshot(void *ctx, struct aprs_service_input *out)
     out->now_ms = 0;
     out->clock_ok = (uint8_t)aprs_clock_read(&out->now_ms);
     out->tx_active = phase >= BEACON_PHASE_REQUEST && phase <= BEACON_PHASE_RELEASE;
-    out->tx_due = (RUNNER->base.armed || (RUNNER->base.flags & BEACON_MANUAL)) && phase == BEACON_PHASE_IDLE &&
+    out->tx_due = (RUNNER->base.armed || (RUNNER->base.flags & (BEACON_MANUAL | BEACON_MESSAGE))) && phase == BEACON_PHASE_IDLE &&
         (RUNNER->base.flags & BEACON_READY);
     out->rx_eligible = side < 2u && !aprs_settings_busy() && RXCTL == 1 && !RXFAULT &&
         aprs_tuned(aprs_channel, hz) && rd8(0x122aau + 0x39u * side) == 0 &&
@@ -85,6 +85,8 @@ void integrated_reset(void)
     /* Called after QUICK check, before platform gate is published. Clear private state;
      * stage 2 settings load temporarily enables only DB2/DB3 reads. No P/E
      * commands occur here, and no stale peripheral snapshots are restored. */
+    /* A warm restart can reach this hook without passing plat_entry. */
+    ((volatile struct plat_pool *)PLAT_POOL)->spare[1] = 0;
     for (p = (uint8_t *)0x1c300u; p < (uint8_t *)0x1c400u; ++p) *p = 0;
     for (p = (uint8_t *)0x1b700u; p < (uint8_t *)0x1b780u; ++p) *p = 0;
     for (p = rx_data_start; p < rx_data_end; ++p) *p = *src++;

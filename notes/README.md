@@ -42,6 +42,7 @@ instructions or hardware authorization; current limits come from STATUS.
 | [TARGET-CODE](TARGET-CODE.md) | Caves, word order, calling conventions, linker constraints |
 | [ID5100RX](../hardware/xiao-kiss/README.md) | XIAO BLE KISS build and phone checks |
 | [HARDWARE](HARDWARE.md) | CPU and part inventory, MAIN debug pads (CP317–CP327), [XIAO ESP32-C5 wired test](HARDWARE.md#xiao-esp32-c5-wired-test) |
+| [MODCHIP-PLAN](MODCHIP-PLAN.md) | Standalone and companion releases, RAM budget, switched power and USB service |
 | [LINK](LINK.md) | MAIN to XIAO SCI4 link: framing, display mirror, link0 module, live head screen |
 | [PATCHER](PATCHER.md) | Manifest roles, validation, active entry point |
 | [MAIN-LINK](MAIN-LINK.md) | MAIN↔head framing, shared store, inbound field map |

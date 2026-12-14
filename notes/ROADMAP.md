@@ -167,13 +167,13 @@ Receive only; no TX authorization involved. [ACARS](ACARS.md)
    frames to APRSdroid over BLE KISS. It also serves a Wi-Fi map and heard list,
    and the XIAO updates over Wi-Fi with rollback ([STATUS](STATUS.md)). Phone
    TX stays disabled pending separate validation and rate limits. In order:
-   1. [ ] Protect D6→CP326 with a series resistor and diode, or power the
-      XIAO from a switched radio rail. Back-power caused the
+   1. [ ] Reproduce a warm restart on installed 1.83 with active sampling.
+      Live RAM cleanup and normal startup passed for the
       [RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
-   2. [ ] `aprsrx`: stop leftover sampler hardware even with
-      `sampler_active` clear, with a host MMIO test. Platform: clear
-      `MOD_PTR` on reset.
-   3. [ ] Remote radio development. Option A: ser2net on a small box
+   2. [ ] Identify any off-state current path before selecting isolation
+      or switched power. Verify independent USB recovery and power sequencing.
+   3. [ ] Validate the [duplex link](LINK.md#link1-ram-build--duplex-status) with a subscribed phone and check audio noise.
+      Remote radio development. Option A: ser2net on a small box
       holding the RTS05, with `socket://` support in `dbg.Port`.
       Option B: a MAIN build with a debug transport on SCI4 and a
       resident KISS forwarder. MAIN flashing stays on the DATA jack either

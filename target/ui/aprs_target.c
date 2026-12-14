@@ -235,7 +235,7 @@ static unsigned quiescent(void)
     return !rd32(BEACON_STATUS_ADDR+offsetof(struct beacon_status,armed)) &&
         rd8(BEACON_STATUS_ADDR+offsetof(struct beacon_status,phase))==BEACON_PHASE_IDLE &&
         !rd8(BEACON_STATUS_ADDR+offsetof(struct beacon_status,fault)) && !rd8(0x1b707u) &&
-        !(rd16(BEACON_STATUS_ADDR+offsetof(struct beacon_status,flags))&BEACON_MANUAL) &&
+        !(rd16(BEACON_STATUS_ADDR+offsetof(struct beacon_status,flags))&(BEACON_MANUAL|BEACON_MESSAGE)) &&
         !(rd8(0x12422u)&0x80u) && !rd8(0x11fddu);
 }
 static void channel_commit(unsigned channel, uint32_t now)

@@ -51,6 +51,11 @@ static void receiver(uint32_t wr) {
 int main(void) {
     srand(5100);
     idle_sci();
+#ifdef LINK_DUPLEX
+    ticks(20000);
+    assert(!k.on && !k.runs && !rx.polls && !rx.stats_seen && (MSTP & STOP));
+    link_mode = MIRROR;
+#endif
     memset(SHADOW, 0x5a, LINK_BLOCK); /* garbage, as after a cold load */
     for (unsigned i = 0; i < LINK_BLOCK; i++)
         BLOCK[i] = (uint8_t)rand();
@@ -102,6 +107,90 @@ int main(void) {
         host_tx(wire[i]);
     assert(ax_seen == ax_before + 1 && rx.untyped == 1);
 
+#ifdef LINK_DUPLEX
+    /* Only a current CRC-valid status response earns a receipt. */
+    for (unsigned i = 0; i < 5000; ++i) {
+        if (peer.pending && rx.waiting && !memcmp(rx.challenge, peer.seq, 4) &&
+            k.passes - peer.last <= 100) break;
+        tick();
+    }
+    assert(peer.pending && rx.waiting && !memcmp(rx.challenge, peer.seq, 4));
+    uint8_t resp[20];
+    unsigned count = link_reply(resp, &rx, 1);
+    unsigned previous = rx.receipts;
+    for (int trial = 0; trial < 3; trial++) {
+        for (unsigned j = 0; j < count; j++) {
+            R(0x88265) = resp[j] ^ (trial == 0 && j == 2);
+            SSR = 0xc4;
+            tick();
+            SSR = 0x84;
+            ticks(12);
+        }
+        assert(peer.accepted == (trial ? 1u : 0u));
+    }
+    ticks(200);
+    assert(peer.phone == 1 && peer.invalid == 1 && rx.receipts == previous + 1);
+    assert(!rx.waiting);
+    /* Drop one exchange, then exercise 256 consecutive polls with changing
+     * phone state, foreground jitter and a stale but CRC-valid reply. */
+    unsigned first = peer.accepted;
+    ticks(2 * STATS_TICKS);
+    for (unsigned i = 0; i < 256; i++) {
+        for (unsigned j = 0; j < 2 * STATS_TICKS; j++) {
+            if (rx.waiting && peer.pending && !memcmp(rx.challenge, peer.seq, 4) &&
+                k.passes - peer.last < 100) break;
+            tick();
+        }
+        assert(rx.waiting && peer.pending);
+        if (!i) {
+            for (unsigned j = 0; j < count; j++) {
+                R(0x88265) = resp[j];
+                SSR = 0xc4;
+                tick();
+                SSR = 0x84;
+            }
+            assert(peer.pending && peer.accepted == first);
+        }
+        count = link_reply(resp, &rx, i & 1);
+        for (unsigned j = 0; j < count; j++) {
+            R(0x88265) = resp[j];
+            SSR = 0xc4;
+            tick();
+            SSR = 0x84;
+            ticks(5 + rand() % 20);
+        }
+        ticks(200);
+        assert(peer.accepted == first + i + 1 && peer.phone == (i & 1));
+        assert(rx.receipts == previous + i + 2 && !rx.waiting);
+    }
+    SSR |= 0x38;
+    tick();
+    assert(!(SSR & 0x38) && peer.errors == 1);
+    /* A reset with stale RAM must reacquire SCI4. */
+    MSTP |= STOP;
+    SCR = 0;
+    ticks(500);
+    assert(k.on && (SCR & 0x30) == 0x30);
+#endif
+#ifdef LINK_DUPLEX
+    link_mode = QUIET;
+    ticks(2000);
+    assert(!k.on && !SCR && !(R(0x8c060) & 0x20));
+    unsigned polls = rx.polls;
+    link_mode = PROBE;
+    ticks(10000);
+    assert(link_mode == QUIET && rx.polls == polls + 1 && !k.on);
+    receiver(1);
+    ticks(20);
+    fake_slots[1] = *f;
+    fake_slots[1].seq = 1;
+    receiver(2);
+    unsigned heard = ax_seen;
+    ticks(5000);
+    assert(!k.on && ax_seen == heard + 1 && rx.polls == polls + 1);
+    link_mode = MIRROR;
+    ticks(500);
+#endif
     /* 7. Another SCI4 owner: we never take a running SCI4, and we count the miss. */
     sci_off();
     words[0x80014 / 4] &= ~(1u << 27); /* someone else enabled SCI4 */

@@ -4,6 +4,23 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
+**Duplex link, 2026-12-14.** MAIN 1.83 with the [link1 RAM module](LINK.md#link1-ram-build--duplex-status)
+and XIAO link1-01 (OTA slot 1, valid) exchanged 18 acknowledged status
+polls across two module builds. The revised module is in quiet mode.
+The RAM module must be reloaded after reset. The browser display requires
+mirror mode.
+
+**Pixel 10 Pro XL follow-up.** Installed the matching-signer debug APK
+(versionCode 2026121400, SHA-256
+`5b97b8c02a9bb047d9cd32fa48af6b2bbe206c7933ddda2c3f345dab5c065d80`)
+in place. APRSdroid negotiated MTU 256 and subscribed to BLE KISS. A
+63-byte notification decoded to a packet matching XIAO frame 23 (60 bytes)
+by source and payload prefix. One extra probe returned phone=1, with
+17 accepted replies on this module, zero UART errors and zero invalid.
+SCI4 stopped again at idle. MAIN counted 111 forwarded, zero lost,
+APRS ready, AUTO off and zero TX frames. The app logged a successful
+BLE write. The XIAO discards writes. No RF delivery was tested.
+
 **Internal UART, 2026-12-13.** The [XIAO ESP32-C5 wired test](HARDWARE.md#xiao-esp32-c5-wired-test)
 passed both directions at 9600 8N1 in RAM. After a byte-order error and
 radio restart, MAIN received A5 36 43 35 from D6. Idle checks passed.
@@ -11,7 +28,7 @@ radio restart, MAIN received A5 36 43 35 from D6. Idle checks passed.
 **BLE KISS bench build.** [ID5100RX](../hardware/xiao-kiss/README.md)
 compiled for XIAO C5 and NI7O4 RAM. Host framing and simulated SCI4
 checks passed. The XIAO image is flashed and verified, and the phone
-connects over BLE. The NI7O4 module is RAM-only at `1D000`. At 17:14
+connects over BLE. The NI7O4 modules run from RAM at `1D000`. At 17:14
 APRSdroid (`ble-uart-profiles` build) received a live RF frame over BLE
 LE SC: `K1NOT-10>APGRWO,K1RPN-10*,JUPITR*,WIDE2:!R6CVR/T{m#...`. The
 radio side had forwarded 13 frames with 0 lost. Still open: a sustained
@@ -25,21 +42,68 @@ partition layout. The first OTA (`ota_0` to `ota_1`) took 40 s, and BLE
 and frames resumed. See the [XIAO README](../hardware/xiao-kiss/README.md#wi-fi-web-ui-and-ota).
 Radio-side debugging and module loads still require the RTS05 cable.
 
-**Live head screen, 2026-12-13.** The `link0` RAM module replaced kissrx.
+**Previous live head screen, 2026-12-13.** The `link0` RAM module replaced kissrx.
 It streams the 0x444-byte head display block and APRS frames to the XIAO
 over [link v0](LINK.md). `tools/headsim/live.py` renders the block through
 the 1.27 head image and posts the pixels back, and the web page shows the
 radio's screen. It matched the radio's Home screen with 0 bad frames.
 
-**Open bug: RX_FAULT latch, 2026-12-13.** APRS entry refuses on both
-sides with `Need idle FM VFO or MR`, and a DC power pull doesn't clear
-it. A restart left the sampler's DMA enabled with `sampler_active`
-clear, so `rx_set(0)` can never confirm a stop. Confirmed cause: the
-XIAO back-powers the MCU through D6→CP326. Recover by removing XIAO and
-radio power together; the firmware and hardware fixes are still open. Evidence, mechanism and
-fixes: [APRS-RX](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
+## MAIN 1.83-E00 installed · head 1.27-000 unchanged
 
-## MAIN 1.82-E00 installed · head 1.27-000 unchanged
+On 2026-12-14 the 1.82 sampler fault recurred with the old link0 pointer,
+stopped timer and both DMA channels enabled. A guarded RAM stop and
+coordinator restart recovered the actual radio, followed by normal DISARM.
+No joint power cycle or soldering was needed. See the
+[register evidence and remaining electrical questions](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
+
+1.83 applies that ownership check during integrated receiver init and
+stop. The post-QUICK reset clears MOD_PTR even if the earlier platform
+entry did not run. A deliberate reproduction of the original startup
+condition on 1.83 remains open. The USB power path was not isolated.
+
+The isolated work/recovery183 build used eb9599e plus the local recovery
+changes, RX GCC 15.2.0, persistent settings, head panel/title and native
+dial. The private builder reused both generated 1.82 includes (memory
+labels and PNW directory). No new codeplug import. Platform, modules,
+core, service and Python checks passed (322 tests with 19 skips, plus
+12 wire tests with 1 skip). Independent audit verified six hooks, UI rev 4,
+78,408 payload bytes, 4,040 RX RAM bytes and unchanged protected tail and
+companion images. The platform and 276-byte update utility matched 1.82.
+
+The 1.82 remote entry round trip returned NI7O4. First write attempt
+lost a debug reply before updater entry. After idle and identity checks,
+the native writer selected MAIN only and sent zero protected blocks.
+3,612 frames and checksum C32D were acknowledged. MAIN returned as
+1.83-E00, NI7O4, disarmed, APRS off, no RX/TX fault or pending requests.
+The 86,528-byte sampled readback matched.
+
+- Updater SHA-256 `9d1ef8ed9292e2c2a0b30efe2e55e06a935b3700292f76ae532985ed0bc76434`
+- MAIN SHA-256 `c3df9aa37391d0fe1c1dbc508e2576c28176fa44fb782109151ed9b66e37863c`
+
+### Standalone feasibility check · offline only
+
+[Migration plan](MODCHIP-PLAN.md). In private work/standalone-review.taTmZf
+the baseline is eb9599e629596ec7ca6d298fb456544a4d89ddec plus
+standalone-183.patch (the three receiver recovery files from recovery183).
+RX GCC 15.2.0, E8 input, persistent settings, APRS head panel and native
+dial. No private memory or PNW files, ESP-IDF or hardware/xiao-kiss tree
+at its source path. The first synthetic trigger 9.99-E00 failed the patcher
+diff guard. The separate offline-only 1.98-E00 audit passed six hooks,
+UI rev 4, protected tail and companion images unchanged, 54,748 payload
+bytes and 4,040 RX RAM bytes. Install selection was MAIN only for a
+simulated 1.82/1.01/1.27/1.14 identity. Neither image is a release or for
+installation. No device changed. Head 1.27 and no-board bench tests remain.
+
+SHA-256 receipts:
+
+```text
+efa50582ae9360b4cc01e7f2e4227473c4fa11e9940acc6923e3970d0a9d15b5  standalone-183.patch
+601162016fbe4da1db4e60e4f6689734e650fa73431a894927a61b54101104af  integrated.bin
+794f06395f8280be3c67ef05d76d4ef6242a1a86104c08836f8df595e4002928  offline updater
+f51d04fd6070b9722e66cf56e9d60cfa37a9b19779ca585c680c5761a62bfada  M_app.bin
+```
+
+## Previous MAIN 1.82-E00 · head 1.27-000
 
 The 1.80 remote entry round trip passed with the same 276-byte utility
 and 32-byte debug transfers. The live listener reported 1.80-E00 /

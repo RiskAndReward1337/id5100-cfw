@@ -40,6 +40,7 @@ nav button.sel{color:var(--fg);border-color:var(--acc)}
   <span class="pill">stations <i id="nSta">0</i></span>
   <span class="pill">frames <i id="nFr">0</i></span>
   <span class="pill">BLE <i id="ble">–</i></span>
+  <span class="pill">Radio <i id="duplex">–</i></span>
   <span class="pill">Wi-Fi <i id="rssi">–</i></span>
   <span class="pill">up <i id="up">–</i></span>
   <span class="pill" id="ver"></span>
@@ -204,6 +205,9 @@ async function status(){
   try{ const s=await (await fetch("/api/status",{cache:"no-store"})).json();
     document.getElementById("nFr").textContent=s.frames;
     document.getElementById("ble").textContent=s.ble_subscribed?"phone":"idle";
+    const path=s.return_path;
+    document.getElementById("duplex").textContent=path?.receipts && path.age_ms<8000
+      ? "↔ "+path.receipts+" ACK" : s.link.radio.seen && s.link.radio.age_ms<8000 ? "RX only" : "waiting";
     document.getElementById("rssi").textContent=s.rssi+" dBm";
     document.getElementById("up").textContent=ago(Date.now()-s.uptime_ms);
     document.getElementById("ver").textContent=`${s.version} · ${s.partition}`;

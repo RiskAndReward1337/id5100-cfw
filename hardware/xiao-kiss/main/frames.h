@@ -13,6 +13,16 @@ enum {
     LINK_T_RUN = 0x02,    /* display run: gen, offset u16 BE, 1..LINK_RUN_MAX bytes */
     LINK_T_COMMIT = 0x03, /* display commit: gen. Runs since the last commit form one update */
     LINK_T_STATS = 0x04,  /* struct link_stats, big-endian */
+    LINK_T_HELLO = 0x09, /* kind, sequence u32 BE, optional BLE subscription */
+    LINK_POLL = 1, LINK_REPLY = 2, LINK_RECEIPT = 3,
+    /* Phone messaging (LINK_MSG builds, notes/LINK.md "Phone messaging"):
+     * OFFER X->M: kind, poll seq u32, req_id u16 BE, then struct link_msg_req
+     *   fields in order (kind, ssid, call[6], addressee[9], msgid_len, msgid[5],
+     *   text_len, text[text_len]) - LINK_MSG_OFFER_FIXED + text_len bytes.
+     * RESULT M->X: kind, req_id u16 BE, box state, result. */
+    LINK_T_MSG = 0x0A,
+    LINK_MSG_OFFER = 1, LINK_MSG_RESULT = 2,
+    LINK_MSG_OFFER_FIXED = 32, LINK_MSG_RESULT_LEN = 6,
     LINK_TYPED_MAX = 0x10,
     LINK_RUN_MAX = 48,
     LINK_BLOCK = 0x444, /* MAIN display block mirrored at RAM 0xC94 */

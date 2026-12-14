@@ -1,5 +1,6 @@
 /* NI7O4 tick module: SCI4 link v0 (notes/LINK.md), the RAM prototype of the
- * resident MAIN<->XIAO link. Outbound only (CP322 TxD4 -> XIAO D7, 9600 8N1).
+ * resident MAIN<->XIAO link. LINK_DUPLEX adds polled BLE status on P05.
+ * Default build: Outbound only (CP322 TxD4 -> XIAO D7, 9600 8N1).
  *
  * Streams, in priority order:
  *   LINK_T_AX25    committed ARX1 receiver slots (as kissrx did)
@@ -43,6 +44,15 @@ void host_tx(uint8_t b);
 #define SHADOW ((uint8_t *)0x1e000u) /* 0x1E000..0x1E443, inside the module window */
 #define TDR_WRITE(b) (R(0x88263) = (b))
 #endif
+#ifdef LINK_MSG
+#ifndef LINK_DUPLEX
+#error "LINK_MSG needs LINK_DUPLEX: offers arrive as replies to its polls"
+#endif
+#include "../../link_msg.h"
+#define BOX ((volatile struct link_msg_box *)&R(LINK_MSG_BOX_ADDR))
+#define MSGST ((volatile struct link_msg_state *)&R(LINK_MSG_STATE_ADDR))
+#define OFFER_WINDOW 3000u /* passes: a paced ~100-byte offer takes ~0.3 s */
+#endif
 #define STOP (1u << 27)
 #define MSTP L(0x80014)
 #define SCR R(0x88262)
@@ -63,6 +73,140 @@ struct link {
     uint8_t wire[MAX_WIRE];
 };
 static struct link k;
+#ifdef LINK_DUPLEX
+/* Poll a single, tightly scoped reply. The input never reaches dbg_feed
+ * or a radio command handler. The peer paces bytes for foreground service. */
+/* Local debug cable only. Quiet follows APRS without periodic UART traffic.
+ * A probe is consumed once, leaving the module in quiet mode. */
+enum { QUIET = 0, MIRROR = 1, PROBE = 2 };
+static volatile uint8_t link_mode;
+static struct parser input;
+static struct {
+    uint32_t last, accepted, errors, invalid;
+    uint8_t seq[4], pending, receipt, phone;
+} peer;
+
+#ifdef LINK_MSG
+/* Phone messaging transport. The module never decides anything about a message:
+ * it copies a well-formed offer into the mailbox (only when the mailbox holds no
+ * offered or accepted request) and reports the resident's verdicts back. */
+static struct {
+    uint16_t req_id, synth_id;
+    uint8_t reported, resend, synth;
+    uint32_t offers, offer_invalid, offer_busy, results;
+} mb;
+
+static int msg_authorized(void) {
+    return MSGST->magic == LINK_MSG_STATE_MAGIC && MSGST->authorized;
+}
+static int box_holds_request(void) {
+    return BOX->magic == LINK_MSG_BOX_MAGIC &&
+        (BOX->state == LINK_BOX_OFFERED || BOX->state == LINK_BOX_ACCEPTED);
+}
+static uint16_t req_crc(const volatile struct link_msg_req *q) {
+    uint16_t crc = 0xffff;
+    for (unsigned i = 0; i < sizeof *q; i++)
+        crc = update_crc(crc, ((const volatile uint8_t *)q)[i]);
+    return (uint16_t)(crc ^ 0xffff);
+}
+/* b: whole body (type .. text). Returns 1 if it was a valid, current offer. */
+static int take_offer(const uint8_t *b, unsigned len) {
+    unsigned tl;
+    if (len < LINK_MSG_OFFER_FIXED || b[1] != LINK_MSG_OFFER || !peer.pending ||
+        k.passes - peer.last > OFFER_WINDOW ||
+        b[2] != peer.seq[0] || b[3] != peer.seq[1] || b[4] != peer.seq[2] || b[5] != peer.seq[3])
+        return 0;
+    tl = b[31];
+    if (tl > LINK_MSG_TEXT_MAX || len != LINK_MSG_OFFER_FIXED + tl || b[25] > LINK_MSG_ID_MAX)
+        return 0;
+    uint16_t id = (uint16_t)(b[6] << 8 | b[7]);
+    peer.pending = 0;
+    peer.phone = 1;
+    peer.receipt = 1;
+    peer.accepted++;
+    if (BOX->magic == LINK_MSG_BOX_MAGIC && BOX->req_id == id && mb.req_id == id) {
+        mb.resend = 1; /* the XIAO re-offered: report where it stands */
+        return 1;
+    }
+    if (box_holds_request()) {
+        mb.synth = 1; /* never overwrite an offered or accepted request */
+        mb.synth_id = id;
+        mb.offer_busy++;
+        return 1;
+    }
+    volatile struct link_msg_req *q = &BOX->req;
+    BOX->magic = 0;
+    q->kind = b[8];
+    q->src_ssid = b[9];
+    for (unsigned i = 0; i < 6; i++) q->src_call[i] = (char)b[10 + i];
+    for (unsigned i = 0; i < 9; i++) q->addressee[i] = (char)b[16 + i];
+    q->msgid_len = b[25];
+    for (unsigned i = 0; i < LINK_MSG_ID_MAX; i++) q->msgid[i] = i < b[25] ? (char)b[26 + i] : 0;
+    q->text_len = (uint8_t)tl;
+    for (unsigned i = 0; i < LINK_MSG_TEXT_MAX; i++) q->text[i] = i < tl ? (char)b[32 + i] : 0;
+    BOX->crc = req_crc(q);
+    BOX->req_id = id;
+    BOX->result = 0;
+    BOX->state = LINK_BOX_OFFERED;
+    BOX->magic = LINK_MSG_BOX_MAGIC; /* publish last */
+    mb.req_id = id;
+    mb.reported = LINK_BOX_OFFERED;
+    mb.offers++;
+    return 1;
+}
+static unsigned result_frame(void) {
+    uint8_t r[5];
+    r[0] = LINK_MSG_RESULT;
+    if (mb.synth) {
+        mb.synth = 0;
+        r[1] = (uint8_t)(mb.synth_id >> 8); r[2] = (uint8_t)mb.synth_id;
+        r[3] = LINK_BOX_REJECTED; r[4] = LINK_MSG_BUSY;
+    } else {
+        if (BOX->magic != LINK_MSG_BOX_MAGIC || BOX->req_id != mb.req_id) { mb.resend = 0; return 0; }
+        uint8_t s = BOX->state;
+        if (!mb.resend && (s == mb.reported || s == LINK_BOX_OFFERED || s == LINK_BOX_EMPTY)) return 0;
+        mb.resend = 0;
+        mb.reported = s;
+        r[1] = (uint8_t)(mb.req_id >> 8); r[2] = (uint8_t)mb.req_id;
+        r[3] = s; r[4] = BOX->result;
+    }
+    mb.results++;
+    return encode_typed(k.wire, LINK_T_MSG, r, sizeof r, 0, 0);
+}
+#endif
+static void receive(void) {
+    uint8_t status = SSR;
+    if (status & 0x38) {
+        if (status & 64) (void)R(0x88265);
+        SSR = (uint8_t)(status & ~0x38u);
+        (void)SSR;
+        input.active = 0;
+        peer.errors++;
+        return;
+    }
+    if (!(status & 64)) return;
+    unsigned len = feed(&input, R(0x88265));
+    if (!len) return;
+    uint8_t *b = input.data;
+#ifdef LINK_MSG
+    if (b[0] == LINK_T_MSG) {
+        if (!take_offer(b, len)) { peer.invalid++; mb.offer_invalid++; }
+        return;
+    }
+#endif
+    if (len != 7 || b[0] != LINK_T_HELLO || b[1] != LINK_REPLY ||
+        !peer.pending || k.passes - peer.last > 1000 || b[6] > 1 ||
+        b[2] != peer.seq[0] || b[3] != peer.seq[1] ||
+        b[4] != peer.seq[2] || b[5] != peer.seq[3]) {
+        peer.invalid++;
+        return;
+    }
+    peer.phone = b[6];
+    peer.pending = 0;
+    peer.receipt = 1;
+    peer.accepted++;
+}
+#endif
 void tick(void);
 MODULE_HEADER_HOOKS(1, 0, tick);
 
@@ -175,6 +319,33 @@ static unsigned next_frame(void) {
     unsigned n = take_ax();
     if (n)
         return n;
+#ifdef LINK_DUPLEX
+    if (peer.receipt) {
+        uint8_t kind = LINK_RECEIPT;
+        peer.receipt = 0;
+        return encode_typed(k.wire, LINK_T_HELLO, &kind, 1, peer.seq, 4);
+    }
+#ifdef LINK_MSG
+    {
+        unsigned n = result_frame();
+        if (n) return n;
+    }
+    /* Quiet stays quiet unless the radio itself authorized phone messaging. */
+    int msg_poll = msg_authorized() && k.passes - peer.last >= STATS_TICKS;
+#else
+    int msg_poll = 0;
+#endif
+    unsigned mode = link_mode;
+    if (mode == PROBE || msg_poll || (mode == MIRROR && k.passes - peer.last >= STATS_TICKS)) {
+        if (mode == PROBE) link_mode = QUIET;
+        uint8_t kind = LINK_POLL;
+        peer.last = k.passes;
+        put32(peer.seq, k.passes);
+        peer.pending = 1;
+        return encode_typed(k.wire, LINK_T_HELLO, &kind, 1, peer.seq, 4);
+    }
+    if (mode != MIRROR) return 0;
+#endif
     if (k.passes - k.last_stats >= STATS_TICKS)
         return stats_frame();
     return display();
@@ -182,12 +353,20 @@ static unsigned next_frame(void) {
 
 static void sci_off(void) {
     SCR = 0;
+#ifdef LINK_DUPLEX
+    R(0x8c060) &= ~0x20u;
+    input.active = peer.pending = 0;
+#endif
     BRR = k.saved;
     MSTP |= STOP;
     k.on = 0;
 }
 
 static int sci_on(void) {
+#ifdef LINK_DUPLEX
+    if ((R(0x8c000) & 0x20) || (R(0x8c060) & 0x20) || (R(0x8721c) & 0x80))
+        return 0;
+#endif
     if (!(MSTP & STOP) || (R(0x8c000) & 0x10) || R(0x871e8) || (R(0x8721d) & 1))
         return 0; /* someone else owns SCI4, or the port mux is not ours */
     MSTP &= ~STOP;
@@ -205,6 +384,15 @@ static int sci_on(void) {
 
 void tick(void) {
     k.passes++;
+#ifdef LINK_DUPLEX
+    if (k.on && (MSTP & STOP)) {
+        /* A restart can remove the clock while RAM still claims SCI4. */
+        R(0x8c060) &= ~0x20u;
+        k.n = k.on = input.active = peer.pending = 0;
+        k.wire_lost++;
+    }
+    if (k.on && (SCR & 0x10)) receive();
+#endif
     if (!k.n) {
         unsigned n = next_frame();
         if (!n) {
@@ -228,8 +416,15 @@ void tick(void) {
         k.wire_lost++;
         return;
     }
+#ifdef LINK_DUPLEX
+    if (!(SCR & 0x20)) {
+        R(0x8c060) |= 0x20;
+        SCR = 0x30; /* TE + RE, no RX interrupts */
+    }
+#else
     if (!(SCR & 0x20))
         SCR = 0x20; /* TE */
+#endif
     if (k.pos < k.n && (SSR & 128)) {
         TDR_WRITE(k.wire[k.pos++]);
         k.wait = 0;

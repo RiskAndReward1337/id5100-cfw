@@ -66,10 +66,24 @@ def main():
     ap.add_argument("--repeater-csv", type=Path, help="private Icom-format PNW repeater directory")
     ap.add_argument("--memory-file", type=Path, help="owner RT Systems ID-5100 receive labels")
     ap.add_argument("--aprs-bank", type=Path, help="optional APRS memory-bank CSV (RX only)")
+    ap.add_argument("--reuse-generated", action="store_true",
+                    help="link the memory-label and PNW includes already in work/integrated-build "
+                         "(as 1.83 reused 1.82's) instead of regenerating them from private files")
+    ap.add_argument("--link-msg", action="store_true",
+                    help="phone APRS messaging via the XIAO link (notes/LINK.md); off = standalone CFW")
     a = ap.parse_args()
     if len(a.trigger.encode("ascii")) != 8:
         ap.error("trigger must be eight ASCII bytes")
     defines = []
+    if a.reuse_generated:
+        folder = ROOT / "work/integrated-build"
+        missing = [n for n in ("memory_names.inc", "pnw_records.inc") if not (folder / n).is_file()]
+        if missing or a.memory_file or a.repeater_csv:
+            ap.error("--reuse-generated needs work/integrated-build/{memory_names,pnw_records}.inc "
+                     "and excludes --memory-file/--repeater-csv")
+        defines.extend(["-DAPRS_MEMORY_NAMES", "-DAPRS_PNW_DIRECTORY", "-I../../work/integrated-build"])
+    if a.link_msg:
+        defines.append("-DLINK_MSG")
     if a.aprs_bank:
         from aprs_bank import generate as generate_bank
         if generate_bank(a.aprs_bank, ROOT / "work/integrated-build/aprs_bank.inc"):
