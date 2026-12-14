@@ -1,6 +1,9 @@
 /* Host test: link4 (link0.c -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST)
  * against the XIAO side (link_rx.h, remote_in.h, link_speed.h) with simulated
- * SCI4 and DTC. Bytes only arrive when both sides use the same BRR.
+ * SCI4 and an asynchronous DTC. Bytes only arrive when both sides use the same
+ * BRR. The DTC model moves at most DTC_PER_PASS bytes per pass (153,600 baud is
+ * ~17 bytes per ~0.9 ms pass), keeps TEND clear while it is moving, and can lose
+ * an activation, start late, or stop mid-frame.
  *   cc -std=c11 -fsanitize=address,undefined -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST -DPARSER_MAX=128 test_fast.c */
 #include <assert.h>
 #include <stdint.h>
@@ -19,10 +22,14 @@ static struct parser parser;
 static struct link_rx rx;
 static struct rin xin;
 static struct lspeed ls;
-static unsigned polls, offers, dropped, deaf;
+static unsigned polls, offers, dropped;
 static uint32_t now_ms;
 #define BRR_REG registers[0x88261]
+/* Wire capture while tracking: what MAIN meant to send vs what left TDR. */
+static uint8_t expect[1 << 16], actual[1 << 16];
+static unsigned n_expect, n_actual, tracking;
 void host_tx(uint8_t b) {
+    if (tracking) { assert(n_actual < sizeof actual); actual[n_actual++] = b; }
     if (BRR_REG != ls.brr) { dropped++; return; } /* framing garbage at the XIAO */
     unsigned len = feed(&parser, b);
     if (!len) return;
@@ -35,32 +42,57 @@ void host_tx(uint8_t b) {
     case LINK_EV_INPUT_RESULT: rin_result(&xin, rx.in_id, rx.in_result); break;
     }
 }
+/* DTC model state, read by host_tdr below. */
+enum { DTC_PER_PASS = 17 };
+static unsigned dtc_bytes, dtc_armed, lose_next, delay_next, delay, stop_after_next, stop_after, stop_at_one_next, stop_at_one;
+static int cra_left(void);
+void host_tdr(uint8_t b) { /* a CPU write to TDR4: never while the DTC owns the frame */
+    assert(!(dtc_armed && cra_left()));
+    host_tx(b);
+}
 #include "../../target/modules/link0/link0.c"
+static int cra_left(void) { return txrec.cra != 0; }
 
 #define EVT (&registers[0x12046])
 #define DTCST_ registers[0x8740c]
 #define DTCVBR_ words[0x87404 / 4]
 #define MSTPA_ words[0x80010 / 4]
-static unsigned lose_next; /* drop the next activation, as the hardware did */
-static void host_dtc_resume(void) { /* the TDRE edge of a hand-written byte */
-    assert(registers[0x871e8] == 1 && (registers[0x8721d] & 1));
-    for (unsigned i = 0; i < txrec.cra; i++) host_tx(registers[txrec.sar + i]);
-    txrec.sar += txrec.cra;
-    txrec.cra = 0;
+#define ROUTED() (registers[0x871e8] == 1 && (registers[0x8721d] & 1) && (SCR & 0x80) && (DTCST_ & 1))
+static void host_dtc_kick(void) { /* end of dtc_kick: routing must be ours, record complete */
+    assert(ROUTED() && DTCVBR_ == 0x1d000u);
+    assert(txrec.mra == 0x08 && txrec.mrb == 0 && txrec.dar == 0x88263u && txrec.cra >= 1 && txrec.sar == 0x1e449u);
+    if (tracking) { /* the frame as encoded: first byte already left via TDR */
+        unsigned n = txrec.cra + 1u;
+        memcpy(expect + n_expect, &registers[0x1e448], n);
+        n_expect += n;
+    }
+    dtc_armed = !lose_next;
+    if (lose_next) lose_next--;
+    delay = delay_next; delay_next = 0;
+    stop_after = stop_after_next; stop_after_next = 0;
+    stop_at_one = stop_at_one_next; stop_at_one_next = 0;
+    SSR = 0x00; /* byte 0 shifting: TEND clear */
+    if (!dtc_armed) SSR = 0x84; /* lost: the transmitter goes idle with bytes left */
 }
-static void host_dtc_kick(void) {
-    /* What the DTC would do on each TXI4: the record and routing must be ours. */
-    assert(registers[0x871e8] == 1 && (registers[0x8721d] & 1) && (DTCST_ & 1) && DTCVBR_ == 0x1d000u);
-    assert(txrec.mra == 0x08 && txrec.mrb == 0 && txrec.dar == 0x88263u && txrec.cra >= 1);
-    assert(txrec.sar == 0x1e449u);
-    if (lose_next) { lose_next--; return; } /* TXI edge lost: nothing moves */
-    for (unsigned i = 0; i < txrec.cra; i++) host_tx(registers[txrec.sar + i]);
-    txrec.sar += txrec.cra;
-    txrec.cra = 0;
+static void dtc_step(void) { /* one pass of hardware time */
+    if (!dtc_armed) return;
+    if (!ROUTED()) { dtc_armed = 0; return; } /* routing removed: no further TXI */
+    if (delay) { delay--; SSR = 0x84; return; } /* activation late: looks idle meanwhile */
+    for (unsigned i = 0; i < DTC_PER_PASS && txrec.cra; i++) {
+        if (stop_after && !--stop_after) { dtc_armed = 0; SSR = 0x84; return; }
+        if (stop_at_one && txrec.cra == 1) { dtc_armed = 0; SSR = 0x84; return; }
+        host_tx(registers[txrec.sar]);
+        dtc_bytes++;
+        txrec.sar++;
+        txrec.cra--;
+    }
+    if (!txrec.cra) { dtc_armed = 0; registers[0x870e8] = 1; SSR = 0x84; } /* count end: IR to the CPU (IPR 0) */
+    else SSR = 0x00;
 }
 static void ticks(unsigned n) {
     while (n--) {
         tick();
+        dtc_step();
         now_ms = k.passes * 1000u / 1130u;
         if (lspeed_expired(&ls, now_ms)) parser.active = 0;
     }
@@ -68,7 +100,11 @@ static void ticks(unsigned n) {
 static void inject(const uint8_t *w, unsigned n) { /* paced like bridge.c */
     ticks(35);
     for (unsigned j = 0; j < n; j++) {
-        if (BRR_REG == ls.brr) { R(0x88265) = w[j]; SSR = 0xc4; tick(); SSR = 0x84; }
+        if (BRR_REG == ls.brr) {
+            uint8_t s = SSR;
+            R(0x88265) = w[j]; SSR = (uint8_t)(s | 0x40); tick(); SSR = (uint8_t)(SSR & ~0x40);
+            dtc_step();
+        }
         ticks(3);
     }
 }
@@ -76,7 +112,7 @@ static void inject(const uint8_t *w, unsigned n) { /* paced like bridge.c */
 static int answer(void) {
     unsigned p = polls, o = offers;
     for (unsigned i = 0; i < 4 * STATS_TICKS && polls == p && offers == o; i++) ticks(1);
-    if (deaf || (polls == p && offers == o)) return 0;
+    if (polls == p && offers == o) return 0;
     uint8_t w[MAX_WIRE];
     if (offers != o) {
         if (!lspeed_offer_ok(&ls, rx.caps_brr)) return 0;
@@ -89,6 +125,29 @@ static int answer(void) {
     return 1;
 }
 static int mirror_matches(void) { return !memcmp(rx.published, &registers[0xc94], LINK_BLOCK); }
+static void step_up(unsigned want_offers) {
+    int r = 0;
+    for (int i = 0; i < 1000 && r != 3; i++) r = answer();
+    assert(r == 3 && offers == want_offers);
+    for (unsigned i = 0; i < 300 && !fast.on; i++) ticks(1); /* after the 9600 frame in flight */
+    assert(fast.on && BRR_REG == LINK_BRR_FAST && ls.brr == LINK_BRR_FAST);
+}
+static void quiesced(void) { /* TXI4 and the DTC as stock leaves them */
+    assert(!fast.on && BRR_REG == LINK_BRR_SLOW && !(DTCST_ & 1) && (MSTPA_ & 0x08000000u));
+    assert(!registers[0x871e8] && !(registers[0x8721d] & 1) && !(SCR & 0x80));
+}
+/* Arm a fault for the next DTC frame, change the screen so one is sent, and
+ * expect a stall snapshot and a fallback. Returns the stalled frame's length. */
+static unsigned expect_stall(void) {
+    unsigned st = fast.stalls, fb = fast.fallbacks;
+    registers[0xc94 + 0x300] ^= 0x0f;
+    for (unsigned i = 0; i < 4000 && fast.stalls == st; i++) ticks(1);
+    assert(fast.stalls == st + 1 && fast.fallbacks == fb + 1);
+    assert(stall.n >= 2 && stall.iselr == 1 && (stall.ier1d & 1) && (stall.scr & 0x80) && (stall.dtcst & 1));
+    assert(stall.sar >= 0x1e449u && stall.sar + stall.cra == 0x1e448u + stall.n);
+    quiesced();
+    return stall.n;
+}
 
 int main(void) {
     words[0x80014 / 4] = 0xffff7f09;      /* SCI4 in module stop */
@@ -104,29 +163,25 @@ int main(void) {
     assert(!offers && !fast.on && BRR_REG == LINK_BRR_SLOW && DTCVBR_ == 0x1c000u);
     DTCST_ = 0; DTCVBR_ = 0;
 
-    /* Step-up: offered after an answered poll, accepted, both sides switch. */
-    int r = 0;
-    for (int i = 0; i < 6 && r != 3; i++) r = answer();
-    assert(r == 3 && offers == 1);
-    for (unsigned i = 0; i < 300 && !fast.on; i++) ticks(1);   /* after the 9600 frame in flight */
-    assert(fast.on && fast.switches == 1 && BRR_REG == LINK_BRR_FAST && ls.brr == LINK_BRR_FAST);
+    /* Step-up, then the whole screen converges through the DTC. */
+    step_up(1);
     assert((DTCST_ & 1) && DTCVBR_ == 0x1d000u && !(MSTPA_ & 0x08000000u));
-
-    /* At 153,600 the whole screen goes out through the DTC and converges. */
-    unsigned kicks0 = fast.kicks, bad0 = rx.bad;
     for (int i = 0; i < 40; i++) assert(answer() == 1);
-    assert(fast.kicks > kicks0 + 23 && rx.bad == bad0 && mirror_matches() && rx.complete);
-    registers[0xc94 + 0x123] ^= 0x55;     /* one byte changes on the head */
-    for (int i = 0; i < 3; i++) assert(answer() == 1);
-    assert(mirror_matches());
+    assert(fast.kicks > 23 && !fast.stalls && mirror_matches() && rx.complete);
+    assert(!registers[0x871e8] && !(registers[0x8721d] & 1)); /* routing off between frames */
 
-    /* A lost activation is nudged back to life instead of dropping to 9600. */
-    unsigned nudges0 = fast.nudges, fb0 = fast.fallbacks;
-    lose_next = 3;
-    registers[0xc94 + 0x200] ^= 0x33;
-    for (int i = 0; i < 4; i++) assert(answer() == 1);
-    assert(fast.on && fast.fallbacks == fb0 && fast.nudges == nudges0 + 3 && mirror_matches());
-    assert(!(registers[0x8721d] & 1) && !registers[0x871e8]);   /* routing off between frames */
+    /* Exact wire bytes: everything MAIN encoded left TDR once, in order. */
+    n_expect = n_actual = 0; tracking = 1;
+    for (int i = 0; i < 8; i++) { registers[0xc94 + 40 * i] ^= 0x5a; assert(answer() == 1); }
+    while (k.n) ticks(1);
+    tracking = 0;
+    assert(n_expect > 200 && n_actual == n_expect && !memcmp(expect, actual, n_expect) && mirror_matches());
+
+    /* A late activation (idle for fewer than STALL_IDLE passes) is not a stall. */
+    delay_next = STALL_IDLE - 1;
+    registers[0xc94 + 0x10] ^= 0x01;
+    for (int i = 0; i < 3; i++) assert(answer() == 1);
+    assert(fast.on && !fast.stalls && mirror_matches());
 
     /* Remote input still lands at 153,600 (the XIAO still paces bytes). */
     uint16_t id = rin_tap(&xin, 25, 118, now_ms);
@@ -136,30 +191,57 @@ int main(void) {
     ticks(600);
     assert(EVT[0] == 0 && xin.last_result == LINK_IN_APPLIED);
 
-    /* XIAO reboots at 9600: MAIN hears no answers and falls back on its own. */
-    lspeed_init(&ls); parser.active = 0;
-    unsigned fb = fast.fallbacks;
-    for (unsigned i = 0; i < FAST_TIMEOUT + 2 * STATS_TICKS && fast.on; i++) ticks(1);
-    assert(!fast.on && fast.fallbacks == fb + 1 && BRR_REG == LINK_BRR_SLOW);
-    assert(!(DTCST_ & 1) && (MSTPA_ & 0x08000000u) && !registers[0x871e8] && !(registers[0x8721d] & 1));
-    for (int i = 0; i < 20; i++) assert(answer() == 1);   /* working at 9600, and no re-offer yet */
+    /* Lost activation: abandoned with a snapshot, never edited; back to 9600. */
+    lose_next = 1;
+    expect_stall();
+    assert(stall.sar == 0x1e449u && stall.cra == stall.n - 1u);
+    for (int i = 0; i < 20; i++) assert(answer() == 1);   /* working at 9600, no re-offer yet */
     assert(offers == 1 && mirror_matches());
-    /* After FAST_RETRY it offers again and steps up again. */
-    r = 0;
-    for (int i = 0; i < 1000 && r != 3; i++) r = answer();
-    assert(r == 3 && offers == 2);
-    for (unsigned i = 0; i < 300 && !fast.on; i++) ticks(1);
-    assert(fast.on && fast.switches == 2);
 
-    /* MAIN goes quiet (remote expires, link idles off): the DTC is released and
-     * the XIAO drops back to 9600 by itself. */
+    /* Mid-frame stall: the snapshot shows how far the DTC got. */
+    step_up(2);
+    for (int i = 0; i < 3; i++) assert(answer() == 1);
+    stop_after_next = 10;
+    expect_stall();
+    assert(stall.sar == 0x1e449u + 9 && stall.cra == stall.n - 10u);
+    for (int i = 0; i < 20; i++) assert(answer() == 1);
+    assert(mirror_matches());
+
+    /* One byte left: after the abort no TXI can move it. */
+    step_up(3);
+    for (int i = 0; i < 3; i++) assert(answer() == 1);
+    stop_at_one_next = 1;
+    n_expect = n_actual = 0; tracking = 1;
+    unsigned n = expect_stall();
+    unsigned moved = dtc_bytes;
+    tracking = 0;
+    /* Everything before the stalled frame, and its first n-1 bytes, left in order. */
+    assert(n == stall.n && stall.cra == 1 && n_actual == n_expect - 1 && !memcmp(actual, expect, n_actual));
+    ticks(2000);
+    assert(dtc_bytes == moved && !dtc_armed);   /* no TXI moved the last byte after the abort */
+    for (int i = 0; i < 20; i++) assert(answer() == 1);
+    assert(mirror_matches());
+
+    /* XIAO reboots at 9600 while fast: MAIN falls back on its own. */
+    step_up(4);
+    lspeed_init(&ls); parser.active = 0;
+    unsigned fb = fast.fallbacks, st = fast.stalls;
+    for (unsigned i = 0; i < FAST_TIMEOUT + 2 * STATS_TICKS && fast.on; i++) ticks(1);
+    assert(fast.fallbacks == fb + 1 && fast.stalls == st);
+    while (k.n) ticks(1);
+    quiesced();
+
+    /* MAIN goes quiet: the DTC is released and the XIAO drops back by itself. */
+    step_up(5);
     rin.on = 1; rin.until = k.passes + 10;
     ticks(IDLE_OFF + 4 * STATS_TICKS);
-    assert(!k.on && !fast.on && !(DTCST_ & 1) && (MSTPA_ & 0x08000000u));
+    assert(!k.on);
+    assert(!fast.on && !(DTCST_ & 1) && (MSTPA_ & 0x08000000u));
     assert(!registers[0x871e8] && !(registers[0x8721d] & 1) && !(SCR & 0x80));
-    assert(ls.brr == LINK_BRR_SLOW && ls.fallbacks == 1);
+    assert(ls.brr == LINK_BRR_SLOW);
 
-    printf("link4 passed: %u switches, %u fallbacks, %u DTC frames, %u bytes dropped across baud changes, %u bad\n",
-           (unsigned)fast.switches, (unsigned)fast.fallbacks, (unsigned)fast.kicks, dropped, (unsigned)rx.bad);
+    printf("link4 passed: %u switches, %u fallbacks, %u stalls, %u DTC frames, exact wire bytes, %u bad\n",
+           (unsigned)fast.switches, (unsigned)fast.fallbacks, (unsigned)fast.stalls, (unsigned)fast.kicks,
+           (unsigned)rx.bad);
     return 0;
 }

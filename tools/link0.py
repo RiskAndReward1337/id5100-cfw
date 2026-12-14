@@ -179,6 +179,26 @@ def unload(p: dbg.Port, image: Path | None = None) -> None:
         raise SystemExit("SCI4 still enabled after unload")
 
 
+def symbol_size(elf: Path, name: str) -> int | None:
+    nm = Path.home() / "opt/rx/bin/rx-elf-nm"
+    try:
+        out = subprocess.run([str(nm), "-S", str(elf)], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and parts[3] == name:
+            return int(parts[1], 16)
+    return None
+
+
+# struct fast in link0.c: u32 counters, then on/due/offered/... bytes. Keyed by
+# (size, has the _stall snapshot): f35e1e3 is 32 bytes (on +28); f094c7e is
+# 40 bytes with nudges +28 (on +32); later builds add _stall, stalls +28 (on +32).
+FAST_LAYOUTS = {(32, False): (None, None, 28), (40, False): ("nudges", 28, 32),
+                (40, True): ("stalls", 28, 32)}
+
+
 def symbol(elf: Path, name: str) -> int | None:
     nm = Path.home() / "opt/rx/bin/rx-elf-nm"
     try:
@@ -253,13 +273,27 @@ def status(p: dbg.Port, elf: Path) -> None:
 
     fast = symbol(elf, "_fast")
     if ptr == BASE and fast:
-        raw = dbg.peek(p, fast, 36)
-        u = lambda o: int.from_bytes(raw[o:o + 4], "big")  # noqa: E731
-        brr = dbg.peek(p, SCI4_BRR, 1)[0]
-        speed = {9: "153600", 159: "9600"}.get(brr, f"BRR {brr}")
-        print(f"link4 {'fast' if raw[32] else 'slow'} ({speed} baud)  switches {u(8)}  fallbacks {u(12)}  "
-              f"DTC frames {u(16)}  nudges {u(28)}  refused {u(20)}  unanswered offers {u(24)}  "
-              f"DTC {'ours' if link4_owns_dtc(p) else 'off'}")
+        size = symbol_size(elf, "_fast")
+        layout = (size, symbol(elf, "_stall") is not None)
+        if layout not in FAST_LAYOUTS:
+            print(f"link4 state: unknown layout {layout} in this --image; not decoding")
+        else:
+            extra, extra_at, on_at = FAST_LAYOUTS[layout]
+            raw = dbg.peek(p, fast, size)
+            u = lambda o: int.from_bytes(raw[o:o + 4], "big")  # noqa: E731
+            brr = dbg.peek(p, SCI4_BRR, 1)[0]
+            speed = {9: "153600", 159: "9600"}.get(brr, f"BRR {brr}")
+            more = f"  {extra} {u(extra_at)}" if extra else ""
+            print(f"link4 {'fast' if raw[on_at] else 'slow'} ({speed} baud)  switches {u(8)}  "
+                  f"fallbacks {u(12)}  DTC frames {u(16)}{more}  refused {u(20)}  "
+                  f"unanswered offers {u(24)}  DTC {'ours' if link4_owns_dtc(p) else 'off'}")
+            snap = symbol(elf, "_stall")
+            if extra == "stalls" and u(28) and snap and symbol_size(elf, "_stall") == 24:
+                s = dbg.peek(p, snap, 24)
+                v = lambda o, n: int.from_bytes(s[o:o + n], "big")  # noqa: E731
+                print(f"last stall: pass {v(0, 4)}  frame {v(14, 2)} B  SAR 0x{v(4, 4):x}  CRA {v(12, 2)}  "
+                      f"kick {v(8, 4)}  SSR {s[16]:02x} SCR {s[17]:02x} IER1D {s[18]:02x} "
+                      f"ISELR232 {s[19]:02x} IR232 {s[20]:02x} DTCST {s[21]:02x}")
 
     peer = symbol(elf, "_peer")
     if ptr == BASE and peer:

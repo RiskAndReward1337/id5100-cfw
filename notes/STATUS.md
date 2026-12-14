@@ -12,9 +12,26 @@ Heard and a station detail on MAIN 1.85-E00 / head 1.27-000, and
 through the same clip. Taps and panel keys resolve through the head image's
 touch decoder; a focus guard has to see the inverted row before SELECT is
 sent, so a missed press stops the clip instead of acting on a button. The
-menu and About GIFs stay camera captures: the painter faults on MAIN's stock
-menu block (class `06`) under emulation and the page holds its last frame.
+menu and About GIFs are still camera captures. The class `06` menu fault was
+Unicorn 2.1.4 losing Thumb IT state under the drill's memory-read hook;
+`live.py` now renders without that hook (`LiveDrill`) and draws the menu, so
+both can be re-recorded.
 Evidence and the reproduction are in [the mirror notes](LINK.md#display-mirror).
+
+**Web remote control live; link4 partial, 2026-12-14.** link3 applies web
+taps and HOME/DR/MENU/QUICK as `[shown screen class, key]` (live captures:
+MENU `01`, HOME `02`, DR `03` on screens `03` and `06`). After the XIAO reply
+pacing and UART latency fixes the return path went from 15 accepted / 22
+invalid to 39 / 0 per 20 s, and 15 of 15 web inputs applied. link4 first
+load (image from `f35e1e3`, loader `83710d0`): it stepped up to 153,600, the
+DTC sent 10 frames, then one frame did not finish within 256 passes and MAIN
+fell back to 9600 with the XIAO following (`switches 1`, `fallbacks 1`,
+`wire_lost 1`). Result: partial. DTC on TXI4 moved data; the stall cause is a
+hypothesis (ISELR/IR changed while IEN0 was still set). The `f094c7e` build,
+which edited the live descriptor to recover, was withdrawn unloaded after
+review. The current candidate abandons a stalled frame with a register
+snapshot instead ([link4](LINK.md#link4-ram--dtc-transmit-at-153600)); host
+coverage only, not loaded.
 
 **MAIN 1.85-E00 installed, 2026-12-14.** Owner ran the MAIN-only update
 from 1.84 in window 6. All 3,637 frames and closing checksum acknowledged.

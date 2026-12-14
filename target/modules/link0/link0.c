@@ -38,7 +38,12 @@
 static uint8_t shadow_host[LINK_BLOCK];
 #endif
 void host_tx(uint8_t b);
+#ifdef LINK_FAST
+void host_tdr(uint8_t b); /* the test checks the CPU never writes TDR under the DTC */
+#define TDR_WRITE(b) host_tdr(b)
+#else
 #define TDR_WRITE(b) host_tx(b)
+#endif
 #else
 #define R(a) (*(volatile uint8_t *)(a))
 #define L(a) (*(volatile uint32_t *)(a))
@@ -113,20 +118,29 @@ typedef char wire_below_box[WIRE_ADDR + MAX_WIRE <= 0x1e700u ? 1 : -1];
 #define FAST_TIMEOUT 6780u /* ~6 s without an accepted reply: back to 9600 */
 #define FAST_RETRY 67800u  /* ~60 s before offering again after a failure */
 #define FAST_WAIT 256u     /* passes one DTC frame may take (664 B is ~49) */
+#define STALL_IDLE 4u      /* passes of an idle transmitter with bytes left: stalled */
 struct dtc_rec { uint8_t mra, mrb; uint16_t reserved; uint32_t sar, dar; uint16_t cra, crb; };
-static struct dtc_rec txrec __attribute__((aligned(4)));
+/* Written back by the DTC after every transfer: every access must be a real
+ * load or store, in program order. */
+static volatile struct dtc_rec txrec __attribute__((aligned(4)));
 #ifdef MODULE_HOST_TEST
 #define DEV(p) ((uint32_t)((const uint8_t *)(p) - registers))
 static void host_dtc_kick(void);
-static void host_dtc_resume(void);
 #else
 #define DEV(p) ((uint32_t)(p))
-__attribute__((section(".dtcv232"), used)) const uint32_t dtc_vector_txi4 = (uint32_t)&txrec;
+__attribute__((section(".dtcv232"), used)) const uint32_t dtc_vector_txi4 = (uint32_t)(uintptr_t)&txrec;
 #endif
-static struct {
-    uint32_t last_ok, fail_at, switches, fallbacks, kicks, refused, unanswered, nudges;
-    uint8_t on, due, offered, dtc_was_stopped, idle_seen;
+static struct { /* tools/link0.py decodes this by its size (40 bytes) */
+    uint32_t last_ok, fail_at, switches, fallbacks, kicks, refused, unanswered, stalls;
+    uint8_t on, due, offered, dtc_was_stopped, idle;
 } fast;
+/* What the hardware looked like when the last DTC frame stalled (24 bytes).
+ * Only the debug cable reads it: volatile + used, or -Os drops the stores. */
+static volatile struct {
+    uint32_t passes, sar, kicks;
+    uint16_t cra, n;
+    uint8_t ssr, scr, ier1d, iselr, ir, dtcst;
+} stall __attribute__((used));
 static int dtc_free(void) { return !(R(DTC_ST) & 1); }
 /* No display shadow: a Fletcher-style 32-bit sum per LINK_RUN_MAX chunk
  * (92 bytes instead of 0x444; link4's code needs the room). A changed chunk
@@ -160,29 +174,6 @@ static void txi_off(void) { /* end of a frame: TIE, then TXI4's IER bit, then ro
     R(IER1D) &= (uint8_t)~1u;
     R(ISELR232) = 0;
     R(IR232) = 0;
-}
-/* The transmitter sat idle for two passes while the record still holds bytes:
- * an activation was lost. Send the next byte by hand; its TDRE edge resumes
- * the DTC. The DTC answers in well under a microsecond, so two ~0.9 ms passes
- * of TEND with a non-zero count cannot be a transfer in progress. */
-static void dtc_nudge(void) {
-    if (!fast.idle_seen) {
-        fast.idle_seen = 1;
-        return;
-    }
-    fast.idle_seen = 0;
-    fast.nudges++;
-#ifdef MODULE_HOST_TEST
-    uint8_t b = registers[txrec.sar];
-#else
-    uint8_t b = *(volatile uint8_t *)txrec.sar;
-#endif
-    txrec.sar++;
-    txrec.cra--;
-    TDR_WRITE(b);
-#ifdef MODULE_HOST_TEST
-    host_dtc_resume();
-#endif
 }
 static void fast_stop(void) { /* TXI4 and the DTC back to the stock state */
     SCR &= (uint8_t)~0x80u;
@@ -224,20 +215,41 @@ static void fast_end(void) { /* back to 9600; offer again after FAST_RETRY */
     k.n = 0;
     force_resend();
 }
-static void dtc_kick(unsigned n) { /* n >= 2 and TDRE is set */
+/* A frame that does not finish is abandoned, never repaired: record what the
+ * hardware looked like, quiesce TXI4 and the DTC, and fall back to 9600. */
+static void dtc_stall(void) {
+    stall.passes = k.passes;
+    stall.sar = txrec.sar;
+    stall.cra = txrec.cra;
+    stall.kicks = fast.kicks;
+    stall.n = (uint16_t)k.n;
+    stall.ssr = SSR;
+    stall.scr = SCR;
+    stall.ier1d = R(IER1D);
+    stall.iselr = R(ISELR232);
+    stall.ir = R(IR232);
+    stall.dtcst = R(DTC_ST);
+    fast.stalls++;
+    k.wire_lost++;
+    fast_end();
+}
+static void dtc_kick(unsigned n) { /* n >= 2, routing is off and TDRE is set */
     txrec.mra = 0x08u; /* normal mode, byte, source incremented */
     txrec.mrb = 0x00u; /* no chain, DISEL 0, destination fixed */
     txrec.reserved = 0;
     txrec.sar = DEV(WIRE + 1);
     txrec.dar = TDR_ADDR;
-    txrec.cra = (uint16_t)(n - 1);
     txrec.crb = 0;
-    /* ICU rule: change ISELR and clear IR only while the IER bit is 0. */
+    txrec.cra = (uint16_t)(n - 1);
+    (void)txrec.cra; /* read back: the record is in RAM before TXI4 can fire */
+    __asm__ volatile("" ::: "memory");
+    /* ICU rule: change ISELR and clear IR only while the IER bit is 0
+     * (txi_off left it 0 after the previous frame). */
     R(IER1D) &= (uint8_t)~1u;
     R(IR232) = 0;
     R(ISELR232) = 1;
     R(IER1D) |= 1u;
-    fast.idle_seen = 0;
+    fast.idle = 0;
     TDR_WRITE(WIRE[0]);
     SCR |= 0x80u; /* TIE: each TDRE now has the DTC move the next byte */
     fast.kicks++;
@@ -800,11 +812,10 @@ void tick(void) {
 #ifdef LINK_FAST
     if (fast.on && k.pos == k.n) {
         if (txrec.cra) { /* the DTC is still moving bytes */
-            if ((SSR & 4) && (SSR & 128)) dtc_nudge(); /* idle transmitter: lost activation */
-            else fast.idle_seen = 0;
-            if (++k.wait < FAST_WAIT) return;
-            k.wire_lost++;
-            fast_end();
+            /* TEND with bytes left means no transfer is running: the DTC
+             * answers a TXI in well under a microsecond, a pass is ~0.9 ms. */
+            fast.idle = (SSR & 4) ? (uint8_t)(fast.idle + 1) : 0;
+            if (fast.idle >= STALL_IDLE || ++k.wait >= FAST_WAIT) dtc_stall();
             return;
         }
         if (SSR & 4) { /* last byte shifted out */

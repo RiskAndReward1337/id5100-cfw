@@ -362,9 +362,18 @@ byte per pass. RAM only; load it over the debug cable like link3. Host test
 `hardware/xiao-kiss/test_fast.c` (in `make host-check`).
 
 **Transport.** TXI4 (vector 232) activates the DTC, normal mode, byte, source
-incrementing from the transmit buffer into TDR4. The tick writes the first
-byte, sets TIE and waits for the record's count to reach 0 and TEND. With
-DISEL 0 and IPR 0 the completion request never reaches the CPU. XIAO → MAIN
+incrementing from the transmit buffer into TDR4. The record is `volatile`
+(the DTC writes SAR/CRA back); the kick stores it with CRA last and reads it
+back, then routes TXI4 by the ICU rule (IEN0 off, IR 0, ISELR232 = DTC, IEN0
+on), writes the first byte and sets TIE. Each frame ends with TIE, IEN0,
+ISELR and IR cleared in that order. With DISEL 0 and IPR 0 the completion
+request never reaches the CPU.
+
+**Stalls are abandoned, never repaired.** If TEND shows an idle transmitter
+for 4 passes while CRA is non-zero, or a frame exceeds 256 passes, the tick
+records `stall` (pass, frame length, SAR, CRA, kick count, SSR, SCR, IER1D,
+ISELR232, IR232, DTCST), quiesces TXI4 and the DTC and falls back to 9600.
+It never edits a descriptor the DTC may still own. XIAO → MAIN
 stays foreground-polled: SCI4 has one BRR, so it also runs at 153,600, and
 the XIAO keeps its 2.5 ms byte gap.
 
@@ -394,11 +403,21 @@ repairs a sum collision.
 
 `tools/link0.py unload` clears the module pointer first, then stops the DTC
 (TXI4 routing, ISELR232, DTCST, DTC back in module stop) before SCI4. `status`
-prints speed, switches, fallbacks and DTC frames. The idle checks accept
-ISELR232/IER1D only while link4's own vector table is live.
+prints speed, switches, fallbacks, DTC frames, stalls and the last stall
+snapshot, decoding `fast` by the image's layout (size and `_stall` symbol) and
+refusing layouts it does not know. The idle checks accept ISELR232/IER1D only
+while link4's own vector table is live.
 
-Unverified on hardware: DTC on TXI4, the open-drain XIAO → MAIN direction at
-153,600, tap-to-paint time and dropped frames under APRS traffic.
+Host model (`test_fast.c`): the DTC moves at most 17 bytes per pass, keeps
+TEND clear while moving, and can lose an activation, start late, stop
+mid-frame or stop with one byte left; the test checks the exact wire bytes,
+that the CPU never writes TDR while the DTC owns a frame, and that nothing
+moves after an abort.
+
+Live so far: one load stepped up, sent 10 DTC frames, then stalled and fell
+back as designed (STATUS). Unverified: the stall cause, sustained DTC on TXI4,
+the open-drain XIAO → MAIN direction at 153,600, tap-to-paint time and
+dropped frames under APRS traffic.
 
 ## Resident link v1 (proposal, not built)
 
