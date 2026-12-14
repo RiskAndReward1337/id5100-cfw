@@ -230,7 +230,7 @@ def msg_command(p: dbg.Port, cmd: bytes) -> None:
     dbg.write_pool(p, COMMAND, cmd)
     time.sleep(0.3)
     print(msg_state(p))
-    if cmd == b"M" and "authorized," not in msg_state(p):
+    if cmd == b"M" and ": authorized," not in msg_state(p):
         print("not authorized: needs a LINK_MSG MAIN, APRS on a TX channel, valid station "
               "settings and no latched fault")
 
