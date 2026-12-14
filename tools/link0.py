@@ -253,12 +253,12 @@ def status(p: dbg.Port, elf: Path) -> None:
 
     fast = symbol(elf, "_fast")
     if ptr == BASE and fast:
-        raw = dbg.peek(p, fast, 32)
+        raw = dbg.peek(p, fast, 36)
         u = lambda o: int.from_bytes(raw[o:o + 4], "big")  # noqa: E731
         brr = dbg.peek(p, SCI4_BRR, 1)[0]
         speed = {9: "153600", 159: "9600"}.get(brr, f"BRR {brr}")
-        print(f"link4 {'fast' if raw[28] else 'slow'} ({speed} baud)  switches {u(8)}  fallbacks {u(12)}  "
-              f"DTC frames {u(16)}  refused {u(20)}  unanswered offers {u(24)}  "
+        print(f"link4 {'fast' if raw[32] else 'slow'} ({speed} baud)  switches {u(8)}  fallbacks {u(12)}  "
+              f"DTC frames {u(16)}  nudges {u(28)}  refused {u(20)}  unanswered offers {u(24)}  "
               f"DTC {'ours' if link4_owns_dtc(p) else 'off'}")
 
     peer = symbol(elf, "_peer")

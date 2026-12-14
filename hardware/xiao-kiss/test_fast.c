@@ -41,15 +41,22 @@ void host_tx(uint8_t b) {
 #define DTCST_ registers[0x8740c]
 #define DTCVBR_ words[0x87404 / 4]
 #define MSTPA_ words[0x80010 / 4]
+static unsigned lose_next; /* drop the next activation, as the hardware did */
+static void host_dtc_resume(void) { /* the TDRE edge of a hand-written byte */
+    assert(registers[0x871e8] == 1 && (registers[0x8721d] & 1));
+    for (unsigned i = 0; i < txrec.cra; i++) host_tx(registers[txrec.sar + i]);
+    txrec.sar += txrec.cra;
+    txrec.cra = 0;
+}
 static void host_dtc_kick(void) {
     /* What the DTC would do on each TXI4: the record and routing must be ours. */
     assert(registers[0x871e8] == 1 && (registers[0x8721d] & 1) && (DTCST_ & 1) && DTCVBR_ == 0x1d000u);
     assert(txrec.mra == 0x08 && txrec.mrb == 0 && txrec.dar == 0x88263u && txrec.cra >= 1);
     assert(txrec.sar == 0x1e449u);
+    if (lose_next) { lose_next--; return; } /* TXI edge lost: nothing moves */
     for (unsigned i = 0; i < txrec.cra; i++) host_tx(registers[txrec.sar + i]);
+    txrec.sar += txrec.cra;
     txrec.cra = 0;
-    registers[0x871e8] = 0; /* normal mode end: routed back to the CPU (IPR 0) */
-    registers[0x870e8] = 1;
 }
 static void ticks(unsigned n) {
     while (n--) {
@@ -112,6 +119,14 @@ int main(void) {
     registers[0xc94 + 0x123] ^= 0x55;     /* one byte changes on the head */
     for (int i = 0; i < 3; i++) assert(answer() == 1);
     assert(mirror_matches());
+
+    /* A lost activation is nudged back to life instead of dropping to 9600. */
+    unsigned nudges0 = fast.nudges, fb0 = fast.fallbacks;
+    lose_next = 3;
+    registers[0xc94 + 0x200] ^= 0x33;
+    for (int i = 0; i < 4; i++) assert(answer() == 1);
+    assert(fast.on && fast.fallbacks == fb0 && fast.nudges == nudges0 + 3 && mirror_matches());
+    assert(!(registers[0x8721d] & 1) && !registers[0x871e8]);   /* routing off between frames */
 
     /* Remote input still lands at 153,600 (the XIAO still paces bytes). */
     uint16_t id = rin_tap(&xin, 25, 118, now_ms);

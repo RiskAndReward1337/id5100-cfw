@@ -118,13 +118,14 @@ static struct dtc_rec txrec __attribute__((aligned(4)));
 #ifdef MODULE_HOST_TEST
 #define DEV(p) ((uint32_t)((const uint8_t *)(p) - registers))
 static void host_dtc_kick(void);
+static void host_dtc_resume(void);
 #else
 #define DEV(p) ((uint32_t)(p))
 __attribute__((section(".dtcv232"), used)) const uint32_t dtc_vector_txi4 = (uint32_t)&txrec;
 #endif
 static struct {
-    uint32_t last_ok, fail_at, switches, fallbacks, kicks, refused, unanswered;
-    uint8_t on, due, offered, dtc_was_stopped;
+    uint32_t last_ok, fail_at, switches, fallbacks, kicks, refused, unanswered, nudges;
+    uint8_t on, due, offered, dtc_was_stopped, idle_seen;
 } fast;
 static int dtc_free(void) { return !(R(DTC_ST) & 1); }
 /* No display shadow: a Fletcher-style 32-bit sum per LINK_RUN_MAX chunk
@@ -153,6 +154,35 @@ static void force_resend(void) { /* every chunk differs: the next sweep sends al
 static void set_brr(uint8_t v) { /* TE/RE must be off; the tick turns them back on */
     SCR = 0;
     BRR = v;
+}
+static void txi_off(void) { /* end of a frame: TIE, then TXI4's IER bit, then routing */
+    SCR &= (uint8_t)~0x80u;
+    R(IER1D) &= (uint8_t)~1u;
+    R(ISELR232) = 0;
+    R(IR232) = 0;
+}
+/* The transmitter sat idle for two passes while the record still holds bytes:
+ * an activation was lost. Send the next byte by hand; its TDRE edge resumes
+ * the DTC. The DTC answers in well under a microsecond, so two ~0.9 ms passes
+ * of TEND with a non-zero count cannot be a transfer in progress. */
+static void dtc_nudge(void) {
+    if (!fast.idle_seen) {
+        fast.idle_seen = 1;
+        return;
+    }
+    fast.idle_seen = 0;
+    fast.nudges++;
+#ifdef MODULE_HOST_TEST
+    uint8_t b = registers[txrec.sar];
+#else
+    uint8_t b = *(volatile uint8_t *)txrec.sar;
+#endif
+    txrec.sar++;
+    txrec.cra--;
+    TDR_WRITE(b);
+#ifdef MODULE_HOST_TEST
+    host_dtc_resume();
+#endif
 }
 static void fast_stop(void) { /* TXI4 and the DTC back to the stock state */
     SCR &= (uint8_t)~0x80u;
@@ -202,9 +232,12 @@ static void dtc_kick(unsigned n) { /* n >= 2 and TDRE is set */
     txrec.dar = TDR_ADDR;
     txrec.cra = (uint16_t)(n - 1);
     txrec.crb = 0;
+    /* ICU rule: change ISELR and clear IR only while the IER bit is 0. */
+    R(IER1D) &= (uint8_t)~1u;
     R(IR232) = 0;
     R(ISELR232) = 1;
     R(IER1D) |= 1u;
+    fast.idle_seen = 0;
     TDR_WRITE(WIRE[0]);
     SCR |= 0x80u; /* TIE: each TDRE now has the DTC move the next byte */
     fast.kicks++;
@@ -767,13 +800,15 @@ void tick(void) {
 #ifdef LINK_FAST
     if (fast.on && k.pos == k.n) {
         if (txrec.cra) { /* the DTC is still moving bytes */
+            if ((SSR & 4) && (SSR & 128)) dtc_nudge(); /* idle transmitter: lost activation */
+            else fast.idle_seen = 0;
             if (++k.wait < FAST_WAIT) return;
             k.wire_lost++;
             fast_end();
             return;
         }
         if (SSR & 4) { /* last byte shifted out */
-            SCR &= (uint8_t)~0x80u;
+            txi_off();
             k.n = 0;
             return;
         }
