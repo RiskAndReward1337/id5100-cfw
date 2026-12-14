@@ -224,6 +224,11 @@ void app_main(void) {
                          .stop_bits = UART_STOP_BITS_1,
                          .source_clk = UART_SCLK_DEFAULT};
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1, 4096, 0, 0, NULL, 0));
+    /* Hand every byte up at once. The display streams continuously, so the
+     * default FIFO-full threshold (~120 bytes) held a poll for >100 ms and
+     * replies missed the 0.1 s challenge. ~1k interrupts/s at 9600. */
+    ESP_ERROR_CHECK(uart_set_rx_full_threshold(UART_NUM_1, 1));
+    ESP_ERROR_CHECK(uart_set_rx_timeout(UART_NUM_1, 1));
     ESP_ERROR_CHECK(uart_param_config(UART_NUM_1, &cfg));
     ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1, -1, 12, -1, -1));
     ESP_ERROR_CHECK(gpio_set_pull_mode(12, GPIO_FLOATING));
@@ -254,7 +259,16 @@ void app_main(void) {
     unsigned prev = atomic_load(&session);
     for (;;) {
         uint8_t bytes[64];
-        int n = uart_read_bytes(UART_NUM_1, bytes, sizeof bytes, pdMS_TO_TICKS(30));
+        /* Block for the first byte only, then take what is already buffered:
+         * waiting to fill 64 bytes delayed polls by up to 60 ms. */
+        int n = uart_read_bytes(UART_NUM_1, bytes, 1, pdMS_TO_TICKS(30));
+        if (n == 1) {
+            size_t more = 0;
+            if (uart_get_buffered_data_len(UART_NUM_1, &more) == ESP_OK && more) {
+                int m = uart_read_bytes(UART_NUM_1, bytes + 1, more < sizeof bytes - 1 ? more : sizeof bytes - 1, 0);
+                if (m > 0) n += m;
+            }
+        }
         unsigned id = atomic_load(&session);
         if (PHONE_MSG_TX) phone_bytes();
         if (prev != id) {
