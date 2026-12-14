@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from display_drill import SIZE, VISIBLE  # noqa: E402
+from display_drill import INTERMEDIATE, SIZE, VISIBLE  # noqa: E402
 from home_drill import HomeDrill  # noqa: E402
 from adl_drill import PAINT  # noqa: E402
 
@@ -47,11 +47,15 @@ class Renderer:
         try:
             self.drill.paint(block)
         except RuntimeError as e:
-            # The drill asserts a full-copy publish; the real head sometimes
-            # publishes selectively. For a mirror, paint what the head published.
+            # The drill asserts a full-copy publish; rarely the head publishes
+            # only part of it. The real head holds the whole block (it has seen
+            # every delta), so install the block as published and paint that.
+            # Painting the half-published state drew a stale clock cell ("18:0█").
             if "publish mismatch" not in str(e):
                 raise
             self.mismatches += 1
+            uc.mem_write(INTERMEDIATE, block)
+            uc.mem_write(VISIBLE, block)
             self.drill._call(PAINT)
         return bytes(uc.mem_read(FRAMEBUFFER, FB_BYTES))
 
@@ -87,6 +91,7 @@ def main() -> int:
                 if len(block) != SIZE:
                     raise ValueError(f"block is {len(block)} bytes")
                 t = time.monotonic()
+                before = renderer.mismatches
                 try:
                     fb = renderer.render(block)
                 except Exception as e:  # a bad block must not kill the mirror
@@ -101,6 +106,11 @@ def main() -> int:
                                                       "Content-Type": "application/octet-stream"})
                 with urllib.request.urlopen(req, timeout=5) as r:
                     r.read()
+                if renderer.mismatches != before:
+                    print(f"seq {j['seq']}: partial head publish; painted the full block", flush=True)
+                    if args.save:
+                        args.save.mkdir(parents=True, exist_ok=True)
+                        (args.save / f"mismatch-{j['seq']}.blk").write_bytes(block)
                 if args.save:
                     args.save.mkdir(parents=True, exist_ok=True)
                     (args.save / f"{int(time.time() * 1000)}-{j['seq']}.blk").write_bytes(block)
