@@ -33,9 +33,15 @@ void host_tx(uint8_t b) {
 
 #define EVT (&registers[0x12046])
 static void ticks(unsigned n) { while (n--) { tick(); now_ms = k.passes * 1000u / 1130u; } }
-static void inject(const uint8_t *w, unsigned n) {
-    for (unsigned j = 0; j < n; j++) { R(0x88265) = w[j]; SSR = 0xc4; tick(); SSR = 0x84; ticks(3); }
+/* Paced like the real XIAO: ~35 passes before it starts (30 ms UART read
+ * timeout), then one byte per ~4 passes (1.04 ms byte + 2.5 ms gap). */
+static void inject_paced(const uint8_t *w, unsigned n, unsigned per_byte) {
+    ticks(35);
+    for (unsigned j = 0; j < n; j++) { R(0x88265) = w[j]; SSR = 0xc4; tick(); SSR = 0x84; ticks(per_byte); }
 }
+/* Every frame: ~4 passes per byte (bridge.c send_to_main, 2.5 ms gap). At the
+ * old 2-tick gap (per_byte 22) routine replies miss the 0.1 s poll and are refused. */
+static void inject(const uint8_t *w, unsigned n) { inject_paced(w, n, 3); }
 /* Answer the next poll with the pending input, as bridge.c does. */
 static int answer(void) {
     unsigned before = polls;
@@ -74,6 +80,14 @@ int main(void) {
     ticks(600);
     assert(xin.applied == 1 && xin.last_result == LINK_IN_APPLIED && xin.state == RIN_EMPTY);
     assert(k.commits > 0);                           /* display streams while authorized */
+
+    /* Routine (slow-paced) replies must still be accepted at the remote poll rate. */
+    {
+        unsigned acc = peer.accepted, inv = peer.invalid;
+        for (int i = 0; i < 5; i++) assert(answer() == 1);
+        ticks(300);
+        assert(peer.accepted >= acc + 5 && peer.invalid == inv);
+    }
 
     /* The re-offer of an applied id is acknowledged, not pressed again. */
     {

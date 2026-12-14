@@ -146,9 +146,10 @@ static int deliver(unsigned id, uint8_t *buf, unsigned n) {
     return 1;
 }
 /* Idle high comes from the radio pull-up. Never source a high on D6.
- * Space bytes for the foreground RX610 poller (one RDR read per pass). Status
- * replies keep the original 2-tick gap; message offers (~100 bytes) must fit
- * the module's offer window, so they use a short busy gap instead. */
+ * Space bytes for the foreground RX610 poller (one RDR read per pass, ~0.9 ms):
+ * 1.04 ms per byte plus a 2.5 ms gap. Every frame must land before the module's
+ * next poll replaces its challenge (0.1 s while remote control is on); the old
+ * 2-tick gap (~20 ms/byte) made status replies stale and refused. */
 static void send_to_main(const uint8_t *wire, unsigned n, unsigned gap_us) {
     ESP_ERROR_CHECK(gpio_set_level(11, 1));
     ESP_ERROR_CHECK(gpio_od_enable(11));
@@ -158,8 +159,7 @@ static void send_to_main(const uint8_t *wire, unsigned n, unsigned gap_us) {
     for (unsigned i = 0; i < n; i++) {
         if (uart_write_bytes(UART_NUM_1, wire + i, 1) != 1 ||
             uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(50)) != ESP_OK) break;
-        if (gap_us) ets_delay_us(gap_us);
-        else vTaskDelay(pdMS_TO_TICKS(10) + 1);
+        ets_delay_us(gap_us);
     }
     ESP_ERROR_CHECK(gpio_set_direction(11, GPIO_MODE_DISABLE));
 }
@@ -185,7 +185,7 @@ static void reply_to_main(const struct link_rx *r) {
         printf("phone msg: offer req %u (%s)\n", e->req_id, e->q.kind == LINK_MSG_ACK ? "ack" : "text");
         send_to_main(wire, n, 2500);
     } else {
-        send_to_main(wire, link_reply(wire, r, bridge_subscribed()), 0);
+        send_to_main(wire, link_reply(wire, r, bridge_subscribed()), 2500);
     }
     web_phone_msg(&outbox, atomic_load(&phone_dropped), PHONE_MSG_TX);
 }
