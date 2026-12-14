@@ -4,6 +4,12 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
+**1.84 candidate, 2026-12-14 (built, not installed).** It adds opt-in
+phone APRS messaging to 1.83's feature set and was built from `ad342f9` in an
+isolated snapshot. Audit passed: payload 81,112 B, RX RAM 4,040 B, 6 hooks.
+Installer selection is MAIN only. The XIAO image, link2, APRSdroid and the
+install, live-check and rollback order are in [TESTING-1.84](../docs/TESTING-1.84.md).
+
 **Duplex link, 2026-12-14.** MAIN 1.83 with the [link1 RAM module](LINK.md#link1-ram-build--duplex-status)
 and XIAO link1-01 (OTA slot 1, valid) exchanged 18 acknowledged status
 polls across two module builds. The revised module is in quiet mode.
