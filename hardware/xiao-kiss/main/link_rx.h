@@ -1,0 +1,79 @@
+#pragma once
+/* Receive side of SCI4 link v0 (notes/LINK.md). Pure C: shared by bridge.c
+ * and the host test. Feed it each CRC-checked frame body from feed(). */
+#include <stdint.h>
+#include <string.h>
+#include "frames.h"
+
+struct link_rx {
+    uint8_t mirror[LINK_BLOCK];    /* runs land here */
+    uint8_t published[LINK_BLOCK]; /* snapshot taken at the last commit */
+    uint8_t covered[(LINK_BLOCK + 7) / 8];
+    uint32_t commits, runs, bad, untyped;
+    uint8_t gen, complete; /* complete: every byte was written since boot */
+    struct link_stats stats;
+    uint32_t stats_seen;
+};
+
+enum { LINK_EV_NONE, LINK_EV_AX25, LINK_EV_COMMIT, LINK_EV_STATS };
+
+static inline unsigned link_covered_all(const struct link_rx *r) {
+    for (unsigned i = 0; i < LINK_BLOCK; i++)
+        if (!(r->covered[i / 8] & (1u << (i % 8))))
+            return 0;
+    return 1;
+}
+
+/* Returns an event. For LINK_EV_AX25, ax and ax_len describe a slice of body. */
+static inline int link_rx_body(struct link_rx *r, const uint8_t *body, unsigned len,
+                               const uint8_t **ax, unsigned *ax_len) {
+    if (!len)
+        return LINK_EV_NONE;
+    if (body[0] >= LINK_TYPED_MAX) { /* original kissrx stream: bare AX.25 */
+        r->untyped++;
+        *ax = body;
+        *ax_len = len;
+        return LINK_EV_AX25;
+    }
+    switch (body[0]) {
+    case LINK_T_AX25:
+        if (len < 17)
+            break;
+        *ax = body + 1;
+        *ax_len = len - 1;
+        return LINK_EV_AX25;
+    case LINK_T_RUN: {
+        if (len < 5)
+            break;
+        unsigned at = (unsigned)body[2] << 8 | body[3], n = len - 4;
+        if (n > LINK_RUN_MAX || at + n > LINK_BLOCK)
+            break;
+        memcpy(r->mirror + at, body + 4, n);
+        for (unsigned i = at; i < at + n; i++)
+            r->covered[i / 8] |= 1u << (i % 8);
+        r->runs++;
+        return LINK_EV_NONE;
+    }
+    case LINK_T_COMMIT:
+        if (len != 2)
+            break;
+        memcpy(r->published, r->mirror, LINK_BLOCK);
+        r->gen = body[1];
+        r->commits++;
+        if (!r->complete)
+            r->complete = link_covered_all(r);
+        return LINK_EV_COMMIT;
+    case LINK_T_STATS:
+        if (len != 1 + sizeof(struct link_stats))
+            break;
+        memcpy(&r->stats, body + 1, sizeof r->stats);
+        r->stats_seen++;
+        return LINK_EV_STATS;
+    }
+    r->bad++;
+    return LINK_EV_NONE;
+}
+
+static inline uint32_t link_be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}

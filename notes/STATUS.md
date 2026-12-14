@@ -25,6 +25,12 @@ partition layout. The first OTA (`ota_0` to `ota_1`) took 40 s, and BLE
 and frames resumed. See the [XIAO README](../hardware/xiao-kiss/README.md#wi-fi-web-ui-and-ota).
 Radio-side debugging and module loads still require the RTS05 cable.
 
+**Live head screen, 2026-12-13.** The `link0` RAM module replaced kissrx.
+It streams the 0x444-byte head display block and APRS frames to the XIAO
+over [link v0](LINK.md). `tools/headsim/live.py` renders the block through
+the 1.27 head image and posts the pixels back, and the web page shows the
+radio's screen. It matched the radio's Home screen with 0 bad frames.
+
 **Open bug: RX_FAULT latch, 2026-12-13.** APRS entry refuses on both
 sides with `Need idle FM VFO or MR`, and a DC power pull doesn't clear
 it. A restart left the sampler's DMA enabled with `sampler_active`

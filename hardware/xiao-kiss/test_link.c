@@ -1,0 +1,116 @@
+/* Host test: target/modules/link0 against simulated SCI4 registers, decoded by
+ * main/link_rx.h exactly as the XIAO does. cc -std=c11 ... test_link.c */
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define MODULE_HOST_TEST
+#include "../../target/modules/aprsrx/afsk.h"
+static uint8_t registers[0x90000];
+static uint32_t words[0x90000 / 4];
+static struct afsk_frame fake_slots[AFSK_SLOTS];
+#include "main/link_rx.h"
+static struct parser parser;
+static struct link_rx rx;
+static unsigned ax_seen, last_ax_len;
+static uint8_t last_ax[MAX_AX];
+static unsigned commits_seen;
+void host_tx(uint8_t b) {
+    unsigned len = feed(&parser, b);
+    if (!len)
+        return;
+    const uint8_t *ax;
+    unsigned n;
+    int ev = link_rx_body(&rx, parser.data, len, &ax, &n);
+    if (ev == LINK_EV_AX25) {
+        ax_seen++;
+        last_ax_len = n;
+        memcpy(last_ax, ax, n);
+    } else if (ev == LINK_EV_COMMIT)
+        commits_seen++;
+}
+#include "../../target/modules/link0/link0.c"
+
+#define BLOCK (registers + 0xc94)
+static void idle_sci(void) {
+    words[0x80014 / 4] = 0xffff7f09; /* SCI4 module stopped, as at boot */
+    registers[0x88264] = 0x84;       /* TDRE | TEND always (an instant UART) */
+}
+static void ticks(unsigned n) {
+    while (n--)
+        tick();
+}
+static void receiver(uint32_t wr) {
+    words[0x1b700 / 4] = 0x41525831;
+    registers[0x1b705] = 1;
+    words[0x1b724 / 4] = 0x1eb7c;
+    words[0x1b728 / 4] = wr;
+}
+
+int main(void) {
+    srand(5100);
+    idle_sci();
+    memset(SHADOW, 0x5a, LINK_BLOCK); /* garbage, as after a cold load */
+    for (unsigned i = 0; i < LINK_BLOCK; i++)
+        BLOCK[i] = (uint8_t)rand();
+
+    /* 1. Cold start: the diff sweep plus refresh converge and publish everything. */
+    ticks(40000);
+    assert(rx.complete && commits_seen);
+    assert(!memcmp(rx.published, BLOCK, LINK_BLOCK));
+    assert(!rx.bad);
+
+    /* 2. Sparse edits (S-meter, clock, a draw-list record) arrive in one commit. */
+    unsigned before = commits_seen;
+    BLOCK[0x10] ^= 0xff;
+    BLOCK[0x200] = 0xc0; /* END and ESC must survive stuffing */
+    BLOCK[0x201] = 0xdb;
+    memset(BLOCK + 0x340, 0xa5, 0x100);
+    ticks(3000);
+    assert(commits_seen > before);
+    assert(!memcmp(rx.published, BLOCK, LINK_BLOCK));
+
+    /* 3. A XIAO that reboots (mirror lost) converges from refresh alone. */
+    memset(&rx, 0, sizeof rx);
+    memset(&parser, 0, sizeof parser);
+    ticks(80000);
+    assert(rx.complete && !memcmp(rx.published, BLOCK, LINK_BLOCK));
+
+    /* 4. AX.25 frames take priority and arrive intact, typed. */
+    receiver(0);
+    ticks(2000); /* attach (after any frame in flight) skips old slots */
+    struct afsk_frame *f = &fake_slots[0];
+    f->seq = 0;
+    f->len = 40;
+    for (unsigned i = 0; i < 40; i++)
+        f->data[i] = (uint8_t)(0x82 + i);
+    receiver(1);
+    unsigned ax_before = ax_seen;
+    ticks(2000);
+    assert(ax_seen == ax_before + 1 && last_ax_len == 40 && !memcmp(last_ax, f->data, 40));
+
+    /* 5. Stats frames arrive and decode. */
+    ticks(5000);
+    assert(rx.stats_seen && link_be32(rx.stats.ax_sent) == 1);
+
+    /* 6. Old untyped kissrx frames still decode as AX.25. */
+    uint8_t wire[MAX_WIRE];
+    unsigned n = encode(wire, f->data, 40, 0);
+    ax_before = ax_seen;
+    for (unsigned i = 0; i < n; i++)
+        host_tx(wire[i]);
+    assert(ax_seen == ax_before + 1 && rx.untyped == 1);
+
+    /* 7. Another SCI4 owner: we never take a running SCI4, and we count the miss. */
+    sci_off();
+    words[0x80014 / 4] &= ~(1u << 27); /* someone else enabled SCI4 */
+    unsigned lost = k.wire_lost;
+    BLOCK[0x20] ^= 1;
+    ticks(500);
+    assert(k.wire_lost > lost && !k.on);
+    idle_sci();
+    printf("link0 host test passed: %u commits, %u runs, %u refreshes, %u wire_lost\n",
+           (unsigned)k.commits, (unsigned)k.runs, (unsigned)k.refreshes, (unsigned)k.wire_lost);
+    return 0;
+}

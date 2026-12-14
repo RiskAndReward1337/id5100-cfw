@@ -11,6 +11,7 @@
 #include "host/util/util.h"
 void ble_store_config_init(void); /* NimBLE store/config, declared as in IDF bleprph */
 #include "frames.h"
+#include "link_rx.h"
 #include "web.h"
 
 #define UUID(n)                                                                                    \
@@ -155,6 +156,7 @@ void app_main(void) {
     nimble_port_freertos_init(host);
     web_start();
     static struct parser p;
+    static struct link_rx link;
     static uint8_t kiss[MAX_WIRE];
     unsigned prev = atomic_load(&session);
     for (;;) {
@@ -171,10 +173,23 @@ void app_main(void) {
             unsigned len = feed(&p, bytes[i]);
             if (!len)
                 continue;
-            web_frame(p.data, len);
-            int sent = (uint16_t)id != BLE_HS_CONN_HANDLE_NONE &&
-                       deliver(id, kiss, encode(kiss, p.data, len, 1));
-            printf("AX25=%u queued=%d ignored=%u\n", len, sent, atomic_load(&ignored));
+            const uint8_t *ax;
+            unsigned ax_len;
+            switch (link_rx_body(&link, p.data, len, &ax, &ax_len)) {
+            case LINK_EV_AX25: {
+                web_frame(ax, ax_len);
+                int sent = (uint16_t)id != BLE_HS_CONN_HANDLE_NONE &&
+                           deliver(id, kiss, encode(kiss, ax, ax_len, 1));
+                printf("AX25=%u queued=%d ignored=%u\n", ax_len, sent, atomic_load(&ignored));
+                break;
+            }
+            case LINK_EV_COMMIT:
+                web_head(&link);
+                break;
+            case LINK_EV_STATS:
+                web_link_stats(&link);
+                break;
+            }
         }
     }
 }

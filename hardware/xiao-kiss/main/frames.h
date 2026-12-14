@@ -1,9 +1,27 @@
 #pragma once
 #include <stdint.h>
 
-/* SCI4 carries SLIP-delimited AX.25 plus a fresh X.25 FCS, low byte first.
- * Only the phone-facing interface carries KISS (port zero, no FCS). */
-enum { MAX_AX = 328, END = 0xc0, ESC = 0xdb, MAX_WIRE = 2 * (MAX_AX + 2) + 2 };
+/* SCI4 link v0 (notes/LINK.md). Each SLIP frame carries a body and a fresh
+ * CRC-16/X-25 over the body, low byte first. A body whose first byte is below
+ * 0x10 is typed: [type][payload]. Anything else is a bare AX.25 frame (an
+ * AX.25 address byte is an ASCII character shifted left, so it is >= 0x60);
+ * that keeps the original kissrx stream valid. Only the phone-facing
+ * interface carries KISS (port zero, no FCS). */
+enum { MAX_AX = 328, END = 0xc0, ESC = 0xdb, MAX_WIRE = 2 * (MAX_AX + 3) + 2 };
+enum {
+    LINK_T_AX25 = 0x01,   /* AX.25 frame, no FCS */
+    LINK_T_RUN = 0x02,    /* display run: gen, offset u16 BE, 1..LINK_RUN_MAX bytes */
+    LINK_T_COMMIT = 0x03, /* display commit: gen. Runs since the last commit form one update */
+    LINK_T_STATS = 0x04,  /* struct link_stats, big-endian */
+    LINK_TYPED_MAX = 0x10,
+    LINK_RUN_MAX = 48,
+    LINK_BLOCK = 0x444, /* MAIN display block mirrored at RAM 0xC94 */
+};
+struct link_stats {     /* all fields big-endian on the wire */
+    uint8_t version;    /* 0 */
+    uint8_t flags;      /* bit0: SCI4 currently enabled */
+    uint8_t ax_lost[4], ax_sent[4], runs[4], commits[4], refreshes[4], wire_lost[4];
+};
 static inline uint16_t update_crc(uint16_t crc, uint8_t b) {
     crc ^= b;
     for (unsigned i = 0; i < 8; i++)
@@ -40,14 +58,36 @@ static inline unsigned encode(uint8_t *out, const volatile uint8_t *data, unsign
     out[n++] = END;
     return n;
 }
+/* Typed link frame: END [type][hdr][data] crc_lo crc_hi END. */
+static inline unsigned encode_typed(uint8_t *out, uint8_t type, const uint8_t *hdr, unsigned hn,
+                                    const volatile uint8_t *data, unsigned len) {
+    unsigned n = 0;
+    uint16_t crc = update_crc(0xffff, type);
+    out[n++] = END;
+    n = stuff(out, n, type);
+    for (unsigned i = 0; i < hn; i++) {
+        crc = update_crc(crc, hdr[i]);
+        n = stuff(out, n, hdr[i]);
+    }
+    for (unsigned i = 0; i < len; i++) {
+        uint8_t b = data[i];
+        crc = update_crc(crc, b);
+        n = stuff(out, n, b);
+    }
+    crc ^= 0xffff;
+    n = stuff(out, n, (uint8_t)crc);
+    n = stuff(out, n, crc >> 8);
+    out[n++] = END;
+    return n;
+}
 struct parser {
     unsigned n, active, escape;
     uint16_t crc;
-    uint8_t data[MAX_AX + 2];
+    uint8_t data[MAX_AX + 3];
 };
 static inline unsigned feed(struct parser *p, uint8_t b) {
     if (b == END) {
-        unsigned len = p->active && !p->escape && p->n >= 18 && p->crc == 0xf0b8 ? p->n - 2 : 0;
+        unsigned len = p->active && !p->escape && p->n >= 3 && p->crc == 0xf0b8 ? p->n - 2 : 0;
         p->active = 1;
         p->n = p->escape = 0;
         p->crc = 0xffff;

@@ -27,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "frames.h"
+#include "link_rx.h"
 #include "local_config.h"
 #include "web.h"
 
@@ -57,6 +58,45 @@ void web_frame(const uint8_t *ax, unsigned len) {
     memcpy(s->ax, ax, len);
     xSemaphoreGive(lock);
     atomic_fetch_add(&frames_total, 1);
+}
+
+/* ---- head mirror (link v0) ---- */
+#define FB_BYTES (320 * 128 / 8) /* head framebuffer: 16 pages x 320 columns */
+static uint8_t head_block[LINK_BLOCK], fb[FB_BYTES];
+static uint32_t head_seq, head_at_ms, fb_count, fb_seq, fb_at_ms;
+static uint8_t head_complete, fb_valid;
+static struct link_rx link_view; /* counters only (blocks are copied separately) */
+static uint32_t stats_at_ms;
+
+void web_head(const struct link_rx *r) {
+    if (!lock)
+        return;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    /* +0x440 is MAIN's publish marker: it ticks on every send and never changes
+     * pixels (the renderer re-seeds it), so it alone is not a new screen. */
+    if (memcmp(head_block, r->published, 0x440) ||
+        memcmp(head_block + 0x441, r->published + 0x441, LINK_BLOCK - 0x441) ||
+        head_complete != r->complete) {
+        memcpy(head_block, r->published, LINK_BLOCK);
+        head_complete = r->complete;
+        head_seq++;
+        head_at_ms = now_ms();
+    }
+    link_view.commits = r->commits;
+    link_view.runs = r->runs;
+    link_view.bad = r->bad;
+    link_view.untyped = r->untyped;
+    xSemaphoreGive(lock);
+}
+
+void web_link_stats(const struct link_rx *r) {
+    if (!lock)
+        return;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    link_view.stats = r->stats;
+    link_view.stats_seen = r->stats_seen;
+    stats_at_ms = now_ms();
+    xSemaphoreGive(lock);
 }
 
 /* ---- HTTP ---- */
@@ -115,14 +155,25 @@ static esp_err_t get_status(httpd_req_t *r) {
     esp_ota_get_state_partition(run, &ost);
     const char *os = ost == ESP_OTA_IMG_VALID ? "valid" : ost == ESP_OTA_IMG_PENDING_VERIFY ? "pending"
                    : ost == ESP_OTA_IMG_NEW ? "new" : "undefined";
-    char buf[560];
+    char buf[1024];
     snprintf(buf, sizeof buf,
              "{\"ota_state\":\"%s\",\"uptime_ms\":%lu,\"frames\":%u,\"ble_subscribed\":%d,\"rssi\":%d,"
              "\"heap\":%lu,\"partition\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
-             "\"idf\":\"%s\",\"ota_ok\":%u,\"ota_fail\":%u}",
+             "\"idf\":\"%s\",\"ota_ok\":%u,\"ota_fail\":%u,"
+             "\"link\":{\"commits\":%lu,\"runs\":%lu,\"bad\":%lu,\"untyped\":%lu,\"head_seq\":%lu,"
+             "\"complete\":%d,\"radio\":{\"seen\":%lu,\"age_ms\":%lu,\"ax_sent\":%lu,\"ax_lost\":%lu,"
+             "\"runs\":%lu,\"commits\":%lu,\"refreshes\":%lu,\"wire_lost\":%lu}},"
+             "\"fb\":{\"count\":%lu,\"age_ms\":%lu}}",
              os, (unsigned long)now_ms(), atomic_load(&frames_total), bridge_subscribed(), rssi,
              (unsigned long)esp_get_free_heap_size(), run ? run->label : "?", d->version, d->date,
-             d->time, d->idf_ver, atomic_load(&ota_ok), atomic_load(&ota_fail));
+             d->time, d->idf_ver, atomic_load(&ota_ok), atomic_load(&ota_fail),
+             (unsigned long)link_view.commits, (unsigned long)link_view.runs, (unsigned long)link_view.bad,
+             (unsigned long)link_view.untyped, (unsigned long)head_seq, head_complete,
+             (unsigned long)link_view.stats_seen, (unsigned long)(stats_at_ms ? now_ms() - stats_at_ms : 0),
+             (unsigned long)link_be32(link_view.stats.ax_sent), (unsigned long)link_be32(link_view.stats.ax_lost),
+             (unsigned long)link_be32(link_view.stats.runs), (unsigned long)link_be32(link_view.stats.commits),
+             (unsigned long)link_be32(link_view.stats.refreshes), (unsigned long)link_be32(link_view.stats.wire_lost),
+             (unsigned long)fb_count, (unsigned long)(fb_valid ? now_ms() - fb_at_ms : 0));
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, buf);
 }
@@ -191,6 +242,93 @@ static esp_err_t post_ota(httpd_req_t *r) {
     return ESP_OK;
 }
 
+static uint32_t query_u32(httpd_req_t *r, const char *key, uint32_t dflt) {
+    char q[48], v[12];
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK &&
+        httpd_query_key_value(q, key, v, sizeof v) == ESP_OK)
+        return strtoul(v, NULL, 10);
+    return dflt;
+}
+
+/* GET /api/head?since=SEQ: the last committed display block, if newer than SEQ. */
+static esp_err_t get_head(httpd_req_t *r) {
+    uint32_t since = query_u32(r, "since", UINT32_MAX);
+    static char buf[2 * LINK_BLOCK + 128];
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int n = snprintf(buf, sizeof buf, "{\"seq\":%lu,\"age_ms\":%lu,\"complete\":%d",
+                     (unsigned long)head_seq, (unsigned long)(now_ms() - head_at_ms), head_complete);
+    if (since != head_seq && head_seq) {
+        n += snprintf(buf + n, sizeof buf - n, ",\"block\":\"");
+        for (unsigned i = 0; i < LINK_BLOCK; i++)
+            n += snprintf(buf + n, sizeof buf - n, "%02x", head_block[i]);
+        n += snprintf(buf + n, sizeof buf - n, "\"");
+    }
+    xSemaphoreGive(lock);
+    n += snprintf(buf + n, sizeof buf - n, "}");
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    return httpd_resp_send(r, buf, n);
+}
+
+/* POST /api/head/fb (X-Token, X-Seq): the renderer's framebuffer for block SEQ. */
+static esp_err_t post_fb(httpd_req_t *r) {
+    char tok[64], seq[12];
+    if (httpd_req_get_hdr_value_str(r, "X-Token", tok, sizeof tok) != ESP_OK || strcmp(tok, OTA_TOKEN)) {
+        httpd_resp_set_status(r, "403 Forbidden");
+        return httpd_resp_sendstr(r, "bad token\n");
+    }
+    if (r->content_len != FB_BYTES) {
+        httpd_resp_set_status(r, "400 Bad Request");
+        return httpd_resp_sendstr(r, "framebuffer must be 5120 bytes\n");
+    }
+    static uint8_t in[FB_BYTES];
+    size_t got = 0;
+    while (got < FB_BYTES) {
+        int n = httpd_req_recv(r, (char *)in + got, FB_BYTES - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT)
+            continue;
+        if (n <= 0)
+            return ESP_FAIL;
+        got += n;
+    }
+    uint32_t s = httpd_req_get_hdr_value_str(r, "X-Seq", seq, sizeof seq) == ESP_OK ? strtoul(seq, NULL, 10) : 0;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    memcpy(fb, in, FB_BYTES);
+    fb_seq = s;
+    fb_count++;
+    fb_at_ms = now_ms();
+    fb_valid = 1;
+    xSemaphoreGive(lock);
+    return httpd_resp_sendstr(r, "ok\n");
+}
+
+/* GET /api/head/fb?since=COUNT: raw 5120-byte framebuffer, or 204 if unchanged. */
+static esp_err_t get_fb(httpd_req_t *r) {
+    uint32_t since = query_u32(r, "since", UINT32_MAX);
+    static uint8_t out[FB_BYTES];
+    char h1[12], h2[12], h3[12], h4[12];
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int have = fb_valid && since != fb_count;
+    if (have)
+        memcpy(out, fb, FB_BYTES);
+    snprintf(h1, sizeof h1, "%lu", (unsigned long)fb_count);
+    snprintf(h2, sizeof h2, "%lu", (unsigned long)(fb_valid ? now_ms() - fb_at_ms : 0));
+    snprintf(h3, sizeof h3, "%lu", (unsigned long)(head_seq ? now_ms() - head_at_ms : 0));
+    snprintf(h4, sizeof h4, "%lu", (unsigned long)(head_seq - fb_seq));
+    xSemaphoreGive(lock);
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(r, "X-Fb", h1);
+    httpd_resp_set_hdr(r, "X-Fb-Age", h2);
+    httpd_resp_set_hdr(r, "X-Block-Age", h3);
+    httpd_resp_set_hdr(r, "X-Behind", h4);
+    if (!have) {
+        httpd_resp_set_status(r, "204 No Content");
+        return httpd_resp_send(r, NULL, 0);
+    }
+    httpd_resp_set_type(r, "application/octet-stream");
+    return httpd_resp_send(r, (const char *)out, FB_BYTES);
+}
+
 static void start_http(void) {
     static httpd_handle_t srv;
     if (srv)
@@ -207,6 +345,9 @@ static void start_http(void) {
         {.uri = "/api/frames", .method = HTTP_GET, .handler = get_frames},
         {.uri = "/api/status", .method = HTTP_GET, .handler = get_status},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
+        {.uri = "/api/head", .method = HTTP_GET, .handler = get_head},
+        {.uri = "/api/head/fb", .method = HTTP_POST, .handler = post_fb},
+        {.uri = "/api/head/fb", .method = HTTP_GET, .handler = get_fb},
     };
     for (unsigned i = 0; i < sizeof uris / sizeof *uris; i++)
         httpd_register_uri_handler(srv, &uris[i]);

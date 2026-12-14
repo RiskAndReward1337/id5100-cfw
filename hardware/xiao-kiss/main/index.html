@@ -25,6 +25,9 @@ nav button.sel{color:var(--fg);border-color:var(--acc)}
 .lbl{background:none;border:0;box-shadow:none;color:#fff;font-weight:600;text-shadow:0 0 3px #000,0 0 3px #000;padding:0}
 .leaflet-tooltip.lbl:before{display:none}
 .dark .leaflet-tile{filter:brightness(.62) invert(1) contrast(.9) hue-rotate(200deg) saturate(.35)}
+.head{padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+.head canvas{display:block;width:100%;image-rendering:pixelated;image-rendering:crisp-edges;border-radius:6px;box-shadow:inset 0 0 0 1px #0004}
+.head .meta{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-top:5px;font-variant-numeric:tabular-nums}
 .foot{padding:6px 12px;border-top:1px solid var(--line);color:var(--dim);font-size:12px;display:flex;justify-content:space-between}
 .foot button{background:none;border:1px solid var(--line);color:var(--dim);border-radius:4px;font:inherit;cursor:pointer}
 @media (max-width:760px){main{grid-template-columns:1fr;grid-template-rows:45% 55%}aside{border-left:0;border-top:1px solid var(--line)}}
@@ -44,6 +47,8 @@ nav button.sel{color:var(--fg);border-color:var(--acc)}
 <main>
   <div id="map" class="dark"></div>
   <aside>
+    <div class="head"><canvas id="lcd" width="320" height="128"></canvas>
+      <div class="meta"><span id="lcdState">waiting for the radio…</span><span id="lcdAge"></span></div></div>
     <nav><button id="tSta" class="sel">Heard</button><button id="tRaw">Raw</button></nav>
     <div class="list" id="list"></div>
     <div class="foot"><span id="foot"></span><button id="clear" title="Forget stored history in this browser">clear</button></div>
@@ -205,8 +210,34 @@ async function status(){
   }catch(e){}
   setTimeout(status,10000);
 }
+/* ---------- head mirror: framebuffer rendered by tools/headsim/live.py ---------- */
+const lcd=document.getElementById("lcd"), g=lcd.getContext("2d"), img=g.createImageData(320,128);
+const INK=[21,26,18], BG=[214,224,200];
+let fbCount=-1;
+function paintFb(buf){
+  const b=new Uint8Array(buf), d=img.data;
+  for(let y=0;y<128;y++) for(let x=0;x<320;x++){
+    const on=(b[(y>>3)*320+x]>>(y&7))&1, c=on?INK:BG, o=(y*320+x)*4;
+    d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=255;}
+  g.putImageData(img,0,0);
+}
+async function pollFb(){
+  if(!document.hidden){
+    try{
+      const r=await fetch(`/api/head/fb?since=${fbCount}`,{cache:"no-store"});
+      const age=+r.headers.get("X-Fb-Age"), behind=+r.headers.get("X-Behind");
+      if(r.status===200){ fbCount=+r.headers.get("X-Fb"); paintFb(await r.arrayBuffer()); }
+      const live=fbCount>=0 && behind===0;
+      document.getElementById("lcdState").textContent=fbCount<0?"no frame yet (renderer not running?)":
+        live?"live":`renderer ${behind} update${behind===1?"":"s"} behind`;
+      document.getElementById("lcdAge").textContent=fbCount<0?"":`frame ${(age/1000).toFixed(1)} s old`;
+    }catch(e){ document.getElementById("lcdState").textContent="XIAO unreachable"; }
+  }
+  setTimeout(pollFb,400);
+}
+paintFb(new ArrayBuffer(5120));
 for(const [n,s] of Object.entries(st.stations)) draw(n,s);
-render(); poll(); status(); setInterval(render,15000);
+render(); poll(); status(); pollFb(); setInterval(render,15000);
 </script>
 </body>
 </html>

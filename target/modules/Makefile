@@ -106,3 +106,6 @@ $(BUILD)/update-entry.bin: $(BUILD)/update-entry.elf
 
 $(BUILD)/kissrx.elf: LDFLAGS += -Wl,-e,_tick
 $(BUILD)/kissrx.elf: kissrx/kissrx.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h
+
+$(BUILD)/link0.elf: LDFLAGS += -Wl,-e,_tick
+$(BUILD)/link0.elf: link0/link0.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h

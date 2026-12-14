@@ -44,6 +44,14 @@ create it. The build fails without it.
 | `GET /api/frames?since=N` | Raw frames as hex from a 128-entry ring, with XIAO uptime timestamps |
 | `GET /api/status` | Uptime, frame count, BLE subscriber, RSSI, heap, running slot, build |
 | `POST /api/ota` | Raw app image with `X-Token`. Rejects non-`xiao_kiss` images before writing. |
+| `GET /api/head?since=SEQ` | Last committed 0x444-byte head display block, as hex. Omitted when unchanged. |
+| `POST /api/head/fb` | 5,120-byte head framebuffer from `tools/headsim/live.py`, with `X-Token` and `X-Seq` |
+| `GET /api/head/fb?since=N` | That framebuffer raw, or 204 when unchanged. `X-Fb-Age` and `X-Behind` report freshness. |
+
+The radio side of the head mirror is the `link0` RAM module and its
+[protocol](../../notes/LINK.md). Run the renderer with
+`work/venv/bin/python tools/headsim/live.py --xiao <ip>`. The page draws a
+pixel-exact head screen above the heard list.
 
 Update with `hardware/xiao-kiss/ota.sh <ip>`. It pushes
 `work/xiao-web/build/xiao_kiss.bin` and waits for the new slot to report in.
