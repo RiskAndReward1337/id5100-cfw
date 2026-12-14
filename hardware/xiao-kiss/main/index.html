@@ -245,7 +245,7 @@ async function pollFb(){
       document.getElementById("lcdAge").textContent=fbCount<0?"":`frame ${(age/1000).toFixed(1)} s old`;
     }catch(e){ document.getElementById("lcdState").textContent="XIAO unreachable"; }
   }
-  setTimeout(pollFb,400);
+  setTimeout(pollFb,150);
 }
 paintFb(new ArrayBuffer(5120));
 /* ---------- remote control: taps go to the radio (link3 must be authorized) ---------- */

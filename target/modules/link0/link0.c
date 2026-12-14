@@ -196,7 +196,7 @@ static unsigned result_frame(void) {
  * released on a timer. Off until the debug cable writes remote_grant
  * (tools/link0.py remote-auth); expires after the granted passes. */
 #define HEAD_EVT 0x12046u
-#define REMOTE_POLL 565u                 /* ~0.5 s polls while remote control is on */
+#define REMOTE_POLL 113u                 /* ~0.1 s polls while remote control is on */
 #define HOLD_MIN_MS 80u
 #define HOLD_MAX_MS 300u
 volatile uint32_t remote_grant;          /* written by the host; consumed here */

@@ -168,15 +168,17 @@ static uint32_t ms_now(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 static void reply_to_main(const struct link_rx *r) {
     static int64_t last;
     int64_t now = esp_timer_get_time();
-    if (last && now - last < 500000) return;
-    last = now;
     uint8_t wire[MAX_WIRE];
-    /* Remote head input first: it is the latency-sensitive one. */
+    /* Remote head input first and unthrottled: it is the latency-sensitive one,
+     * and it only flows while the radio authorized remote control. */
     unsigned in = web_rin_offer(wire, r->challenge, ms_now());
     if (in) {
+        last = now;
         send_to_main(wire, in, 2500);
         return;
     }
+    if (last && now - last < 500000) return;   /* routine replies stay sparse */
+    last = now;
     struct pout_entry *e = PHONE_MSG_TX ? pout_next(&outbox, ms_now()) : 0;
     if (e) {
         unsigned n = pout_offer(wire, r->challenge, &outbox, e, ms_now());
