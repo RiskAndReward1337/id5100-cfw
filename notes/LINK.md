@@ -355,6 +355,51 @@ class for hard keys from byte `0x55` of the mirrored block. link3 accepts
 classes below `0x20`; on screen `1D` only `01` and `04`. Unverified: HOME on
 screens other than Home, QUICK outside `1D`, long press (class `16`), dials.
 
+## link4 (RAM) · DTC transmit at 153,600
+
+link4 is link3 plus `-DLINK_FAST`: MAIN sends through the DTC instead of one
+byte per pass. RAM only; load it over the debug cable like link3. Host test
+`hardware/xiao-kiss/test_fast.c` (in `make host-check`).
+
+**Transport.** TXI4 (vector 232) activates the DTC, normal mode, byte, source
+incrementing from the transmit buffer into TDR4. The tick writes the first
+byte, sets TIE and waits for the record's count to reach 0 and TEND. With
+DISEL 0 and IPR 0 the completion request never reaches the CPU. XIAO → MAIN
+stays foreground-polled: SCI4 has one BRR, so it also runs at 153,600, and
+the XIAO keeps its 2.5 ms byte gap.
+
+**Step-up and recovery.** Everything starts at 9600. After an answered poll,
+MAIN sends `0C 01 seq BRR 9` in place of a poll; the XIAO answers `0C 02 seq 9`
+at 9600 and switches once it has left; MAIN switches when its current frame
+has. MAIN returns to 9600 after ~6 s without an accepted reply, then waits
+~60 s before offering again; an unanswered offer counts as a failure. The
+XIAO returns to 9600 after 1.5 s without a valid frame. A reset or reboot on
+either side therefore converges on 9600. MAIN never offers while the DTC
+runs for anyone else (ACARS). Each switch resends the whole screen.
+
+**Display.** No shadow: a 32-bit Fletcher-style sum per 48-byte chunk (23
+chunks, 92 bytes). A changed chunk goes out whole; the background refresh
+repairs a sum collision.
+
+**RAM map while link4 is loaded** (link-time asserts in `link4.ld`, `link0.c`):
+
+| Range | Owner |
+|---|---|
+| `1D000–1D00F` | RMOD header |
+| `1D010–1D20B` | state, DTC record `txrec`, chunk sums (gap to `1D39F` unused) |
+| `1D3A0–1D3A3` | TXI4 DTC vector (DTCVBR = `1D000`; RXI4 at `1D39C` unused) |
+| `1D3A4–1E28F` | code; image ends `1E290`, limit `1E448` |
+| `1E448–1E6DF` | transmit buffer (DTC source) |
+| `1E700–1E7FF` | phone-message mailbox (resident ABI) |
+
+`tools/link0.py unload` clears the module pointer first, then stops the DTC
+(TXI4 routing, ISELR232, DTCST, DTC back in module stop) before SCI4. `status`
+prints speed, switches, fallbacks and DTC frames. The idle checks accept
+ISELR232/IER1D only while link4's own vector table is live.
+
+Unverified on hardware: DTC on TXI4, the open-drain XIAO → MAIN direction at
+153,600, tap-to-paint time and dropped frames under APRS traffic.
+
 ## Resident link v1 (proposal, not built)
 
 Goal: one MAIN build that carries APRS, display, radio state, remote debug

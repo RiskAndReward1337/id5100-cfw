@@ -46,6 +46,11 @@ MSG_BOX_STATES = ("empty", "offered", "accepted", "rejected", "sent", "failed")
 HEAD_EVT = 0x12046
 REMOTE_PASSES = 1800 * 1130          # 30 minutes at ~1130 passes/s
 RIN_ON, RIN_ACTIVE, RIN_CLS = 28, 29, 30   # offsets in struct rin (link0.c)
+# link4 (notes/LINK.md "link4"): TXI4 drives the DTC, vector table at BASE.
+DTCST, DTCVBR, ISELR232, IR232, IER1D = 0x8740C, 0x87404, 0x871E8, 0x870E8, 0x8721D
+MSTPA_DTC_BYTE, MSTPA_DTC_BIT = 0x80013, 0x08   # MSTPCRA bit 27, byte-wise little-endian
+SCI4_BRR = 0x88261
+LINK4_TX_ROUTING = (ISELR232, IER1D)            # set by link4 while a DTC frame is out
 IDLE = [  # address, expected bytes (MAIN 1.82, disarmed, no TX, no command queued)
     (0x1C318, bytes(4)), (0x8C000, b"\0"), (0x8C060, b"\0"), (0x871E8, b"\0"),
     (0x8721D, b"\x0c"), (0x1C32C, bytes(2)), (0x11D3B, bytes(1)), (0x1C3F8, bytes(1)),
@@ -88,6 +93,8 @@ def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = 
         if addr == 0x8C060 and got == b"\x20" and want_ptr is not False:
             if matches_link1(p, image):
                 continue
+        if addr in LINK4_TX_ROUTING and want_ptr is not False and link4_owns_dtc(p):
+            continue  # link4's own TXI4 routing, not a stranger's
         if got != want:
             raise SystemExit(f"not idle: 0x{addr:x} = {got.hex()} (want {want.hex()})")
     if dbg.peek(p, 0x12422, 1)[0] & 0x80:
@@ -95,6 +102,27 @@ def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = 
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
     if want_ptr is not None and bool(ptr) != want_ptr:
         raise SystemExit(f"module pointer is 0x{ptr:x}")
+
+
+def link4_owns_dtc(p: dbg.Port) -> bool:
+    """The DTC runs with its vector table at the module base: a loaded link4."""
+    return bool(dbg.peek(p, DTCST, 1)[0] & 1) and \
+        int.from_bytes(dbg.peek(p, DTCVBR, 4), "little") == BASE
+
+
+def stop_link4_dtc(p: dbg.Port) -> None:
+    """After the module pointer is cleared: TXI4 routing off, DTC stopped and
+    back in module stop (stock never runs it), so a new image can replace the
+    vector table. The last frame (<= 664 bytes at 153,600) has long finished."""
+    dbg.write_pool(p, SCI4_SCR, b"\0")
+    dbg.write_pool(p, IER1D, bytes([dbg.peek(p, IER1D, 1)[0] & 0xFE]))
+    dbg.write_pool(p, ISELR232, b"\0")
+    dbg.write_pool(p, IR232, b"\0")
+    dbg.write_pool(p, DTCST, b"\0")
+    dbg.write_pool(p, MSTPA_DTC_BYTE, bytes([dbg.peek(p, MSTPA_DTC_BYTE, 1)[0] | MSTPA_DTC_BIT]))
+    if dbg.peek(p, DTCST, 1)[0] & 1:
+        raise SystemExit("DTC still running after the link4 stop")
+    print("link4 DTC stopped (TXI4 routing cleared, DTC back in module stop)")
 
 
 def sci4_state(p: dbg.Port) -> tuple[bool, int]:
@@ -125,7 +153,13 @@ def unload(p: dbg.Port, image: Path | None = None) -> None:
         # request from the window once a utility (update-entry) can own it.
         dbg.write_pool(p, MSG_BOX, bytes(4))
         print("message mailbox invalidated")
-    if ptr:
+    if ptr and link4_owns_dtc(p):
+        # link4: stop the tick first so it cannot restart a frame, then the DTC.
+        dbg.write_pool(p, dbg.MOD_PTR, bytes(4))
+        print(f"module at 0x{ptr:x} disabled")
+        time.sleep(0.2)
+        stop_link4_dtc(p)
+    elif ptr:
         dbg.require_dtc_idle(p)
         dbg.write_pool(p, dbg.MOD_PTR, bytes(4))
         print(f"module at 0x{ptr:x} disabled")
@@ -209,6 +243,16 @@ def status(p: dbg.Port, elf: Path) -> None:
         u = lambda o: int.from_bytes(raw[o:o + 4], "big")  # noqa: E731
         print(f"passes {u(40)}  ax sent/lost {u(56)}/{u(52)}  runs {u(60)}  commits {u(64)}  "
               f"refreshes {u(68)}  wire_lost {u(72)}  gen {raw[28]}")
+
+    fast = symbol(elf, "_fast")
+    if ptr == BASE and fast:
+        raw = dbg.peek(p, fast, 32)
+        u = lambda o: int.from_bytes(raw[o:o + 4], "big")  # noqa: E731
+        brr = dbg.peek(p, SCI4_BRR, 1)[0]
+        speed = {9: "153600", 159: "9600"}.get(brr, f"BRR {brr}")
+        print(f"link4 {'fast' if raw[28] else 'slow'} ({speed} baud)  switches {u(8)}  fallbacks {u(12)}  "
+              f"DTC frames {u(16)}  refused {u(20)}  unanswered offers {u(24)}  "
+              f"DTC {'ours' if link4_owns_dtc(p) else 'off'}")
 
     peer = symbol(elf, "_peer")
     if ptr == BASE and peer:

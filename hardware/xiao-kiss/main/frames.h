@@ -31,6 +31,14 @@ enum {
     LINK_INPUT_OFFER = 1, LINK_INPUT_RESULT = 2,
     LINK_INPUT_OFFER_LEN = 12, LINK_INPUT_RESULT_LEN = 5,
     LINK_IN_APPLIED = 0, LINK_IN_UNAUTHORIZED = 1, LINK_IN_BUSY = 2, LINK_IN_REFUSED = 3,
+    /* Baud step-up (link4, notes/LINK.md "link4"), always offered at 9600:
+     * OFFER M->X: kind, seq u32, BRR (7 B incl. type), in place of a poll.
+     * ACCEPT X->M: kind, the same seq, the same BRR. The XIAO switches after its
+     * ACCEPT has left; MAIN after it parsed it. Either side falls back to 9600
+     * on its own when it stops hearing valid traffic. */
+    LINK_T_CAPS = 0x0C,
+    LINK_CAPS_OFFER = 1, LINK_CAPS_ACCEPT = 2, LINK_CAPS_LEN = 7,
+    LINK_BRR_SLOW = 159, LINK_BRR_FAST = 9, /* 9600 / 153,600 at PCLK 49.152 MHz */
     LINK_TYPED_MAX = 0x10,
     LINK_RUN_MAX = 48,
     LINK_BLOCK = 0x444, /* MAIN display block mirrored at RAM 0xC94 */
@@ -98,10 +106,13 @@ static inline unsigned encode_typed(uint8_t *out, uint8_t type, const uint8_t *h
     out[n++] = END;
     return n;
 }
+#ifndef PARSER_MAX
+#define PARSER_MAX (MAX_AX + 3)
+#endif
 struct parser {
     unsigned n, active, escape;
     uint16_t crc;
-    uint8_t data[MAX_AX + 3];
+    uint8_t data[PARSER_MAX];
 };
 static inline unsigned feed(struct parser *p, uint8_t b) {
     if (b == END) {

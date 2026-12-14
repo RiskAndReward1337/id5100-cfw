@@ -33,8 +33,10 @@
 #define R(a) registers[a]
 #define L(a) words[(a) / 4]
 #define SLOTS(base) fake_slots
+#ifndef LINK_FAST
 #define SHADOW shadow_host
 static uint8_t shadow_host[LINK_BLOCK];
+#endif
 void host_tx(uint8_t b);
 #define TDR_WRITE(b) host_tx(b)
 #else
@@ -85,6 +87,131 @@ typedef char wire_below_box[WIRE_ADDR + MAX_WIRE <= 0x1e700u ? 1 : -1];
 #define WIRE ((uint8_t *)&R(WIRE_ADDR)) /* foreground-only buffer */
 #else
 #define WIRE (k.wire)
+#endif
+#ifdef LINK_FAST
+#ifndef LINK_INPUT
+#error "link4 (LINK_FAST) extends link3"
+#endif
+/* link4: MAIN -> XIAO through the DTC at 153,600 baud (notes/LINK.md "link4").
+ * No CPU interrupt: TXI4 (vector 232) activates the DTC, whose vector table
+ * base is this image (DTCVBR must be 4 KB aligned; link4.ld puts the TXI4 word
+ * at +3A0h). IPR stays 0, so the completion request never reaches the CPU.
+ * SCI4 has one BRR for both directions, so XIAO -> MAIN also runs at 153,600;
+ * the XIAO still paces its bytes for this foreground reader. Stop the DTC
+ * before unloading: tools/link0.py unload does. */
+#define ISELR232 0x871e8u
+#define IR232 0x870e8u
+#define IER1D 0x8721du
+#define DTC_CR 0x87400u
+#define DTC_VBR 0x87404u
+#define DTC_ADMOD 0x87408u
+#define DTC_ST 0x8740cu
+#define MSTPA L(0x80010)
+#define MSTPA27 (1u << 27)
+#define VEC_BASE 0x1d000u
+#define TDR_ADDR 0x88263u
+#define FAST_TIMEOUT 6780u /* ~6 s without an accepted reply: back to 9600 */
+#define FAST_RETRY 67800u  /* ~60 s before offering again after a failure */
+#define FAST_WAIT 256u     /* passes one DTC frame may take (664 B is ~49) */
+struct dtc_rec { uint8_t mra, mrb; uint16_t reserved; uint32_t sar, dar; uint16_t cra, crb; };
+static struct dtc_rec txrec __attribute__((aligned(4)));
+#ifdef MODULE_HOST_TEST
+#define DEV(p) ((uint32_t)((const uint8_t *)(p) - registers))
+static void host_dtc_kick(void);
+#else
+#define DEV(p) ((uint32_t)(p))
+__attribute__((section(".dtcv232"), used)) const uint32_t dtc_vector_txi4 = (uint32_t)&txrec;
+#endif
+static struct {
+    uint32_t last_ok, fail_at, switches, fallbacks, kicks, refused, unanswered;
+    uint8_t on, due, offered, dtc_was_stopped;
+} fast;
+static int dtc_free(void) { return !(R(DTC_ST) & 1); }
+/* No display shadow: a Fletcher-style 32-bit sum per LINK_RUN_MAX chunk
+ * (92 bytes instead of 0x444; link4's code needs the room). A changed chunk
+ * is sent whole; a sum collision is repaired by the background refresh. */
+#define CHUNKS ((LINK_BLOCK + LINK_RUN_MAX - 1) / LINK_RUN_MAX)
+#define CHUNKS_PER_TICK 3u
+static uint32_t sums[CHUNKS];
+static unsigned chunk_len(unsigned c) {
+    unsigned at = c * LINK_RUN_MAX;
+    return LINK_BLOCK - at < LINK_RUN_MAX ? LINK_BLOCK - at : LINK_RUN_MAX;
+}
+static uint32_t chunk_sum(unsigned c) {
+    uint16_t a = 0x5a5a, b = 0;
+    for (unsigned i = c * LINK_RUN_MAX, end = i + chunk_len(c); i < end; i++) {
+        a = (uint16_t)(a + BLK(i));
+        b = (uint16_t)(b + a);
+    }
+    return (uint32_t)b << 16 | a;
+}
+static void force_resend(void) { /* every chunk differs: the next sweep sends all */
+    for (unsigned c = 0; c < CHUNKS; c++)
+        sums[c] = ~chunk_sum(c);
+    k.cursor = 0;
+}
+static void set_brr(uint8_t v) { /* TE/RE must be off; the tick turns them back on */
+    SCR = 0;
+    BRR = v;
+}
+static void fast_stop(void) { /* TXI4 and the DTC back to the stock state */
+    SCR &= (uint8_t)~0x80u;
+    R(IER1D) &= (uint8_t)~1u;
+    R(ISELR232) = 0;
+    R(IR232) = 0;
+    if ((R(DTC_ST) & 1) && L(DTC_VBR) == VEC_BASE) {
+        R(DTC_ST) = 0;
+        if (fast.dtc_was_stopped) MSTPA |= MSTPA27;
+    }
+    txrec.cra = 0;
+    fast.on = 0;
+}
+static int fast_begin(void) {
+    if (!dtc_free()) { /* ACARS or anyone else owns the DTC */
+        fast.refused++;
+        return 0;
+    }
+    fast.dtc_was_stopped = (MSTPA & MSTPA27) != 0;
+    MSTPA &= ~MSTPA27;
+    R(DTC_ADMOD) = 0; /* full-address records */
+    L(DTC_VBR) = VEC_BASE;
+    R(ISELR232) = 0;
+    R(IR232) = 0;
+    txrec.cra = 0;
+    R(DTC_ST) = 1;
+    set_brr(LINK_BRR_FAST);
+    fast.on = 1;
+    fast.last_ok = k.passes;
+    fast.switches++;
+    force_resend();
+    return 1;
+}
+static void fast_end(void) { /* back to 9600; offer again after FAST_RETRY */
+    fast_stop();
+    set_brr(LINK_BRR_SLOW);
+    fast.fail_at = k.passes;
+    fast.fallbacks++;
+    k.n = 0;
+    force_resend();
+}
+static void dtc_kick(unsigned n) { /* n >= 2 and TDRE is set */
+    txrec.mra = 0x08u; /* normal mode, byte, source incremented */
+    txrec.mrb = 0x00u; /* no chain, DISEL 0, destination fixed */
+    txrec.reserved = 0;
+    txrec.sar = DEV(WIRE + 1);
+    txrec.dar = TDR_ADDR;
+    txrec.cra = (uint16_t)(n - 1);
+    txrec.crb = 0;
+    R(IR232) = 0;
+    R(ISELR232) = 1;
+    R(IER1D) |= 1u;
+    TDR_WRITE(WIRE[0]);
+    SCR |= 0x80u; /* TIE: each TDRE now has the DTC move the next byte */
+    fast.kicks++;
+#ifdef MODULE_HOST_TEST
+    host_dtc_kick();
+#endif
+}
 #endif
 #ifdef LINK_DUPLEX
 /* Poll a single, tightly scoped reply. The input never reaches dbg_feed
@@ -297,6 +424,21 @@ static void receive(void) {
         return;
     }
 #endif
+#ifdef LINK_FAST
+    if (b[0] == LINK_T_CAPS) {
+        if (len == LINK_CAPS_LEN && b[1] == LINK_CAPS_ACCEPT && fast.offered && peer.pending &&
+            k.passes - peer.last <= 1000 && b[6] == LINK_BRR_FAST &&
+            b[2] == peer.seq[0] && b[3] == peer.seq[1] && b[4] == peer.seq[2] && b[5] == peer.seq[3]) {
+            peer.pending = 0;
+            peer.accepted++;
+            fast.offered = 0;
+            fast.due = 1; /* switch once the current frame has left */
+        } else {
+            peer.invalid++;
+        }
+        return;
+    }
+#endif
     if (len != 7 || b[0] != LINK_T_HELLO || b[1] != LINK_REPLY ||
         !peer.pending || k.passes - peer.last > 1000 || b[6] > 1 ||
         b[2] != peer.seq[0] || b[3] != peer.seq[1] ||
@@ -308,6 +450,9 @@ static void receive(void) {
     peer.pending = 0;
     peer.receipt = 1;
     peer.accepted++;
+#ifdef LINK_FAST
+    fast.last_ok = k.passes;
+#endif
 }
 #endif
 void tick(void);
@@ -354,6 +499,17 @@ static unsigned take_ax(void) {
 }
 
 /* Copy display bytes at..at+len-1 into the run buffer and the shadow, then frame them. */
+#ifdef LINK_FAST
+static unsigned chunk_frame(unsigned c) {
+    unsigned at = c * LINK_RUN_MAX, n = chunk_len(c);
+    k.run[0] = k.gen;
+    k.run[1] = at >> 8;
+    k.run[2] = at;
+    for (unsigned i = 0; i < n; i++)
+        k.run[3 + i] = BLK(at + i);
+    return encode_typed(WIRE, LINK_T_RUN, k.run, 3 + n, 0, 0);
+}
+#else
 static unsigned run_frame(unsigned at, unsigned len) {
     k.run[0] = k.gen;
     k.run[1] = at >> 8;
@@ -362,6 +518,7 @@ static unsigned run_frame(unsigned at, unsigned len) {
         SHADOW[at + i] = k.run[3 + i] = BLK(at + i);
     return encode_typed(WIRE, LINK_T_RUN, k.run, 3 + len, 0, 0);
 }
+#endif
 
 static unsigned commit_frame(void) {
     uint8_t g = k.gen++;
@@ -370,6 +527,34 @@ static unsigned commit_frame(void) {
     return encode_typed(WIRE, LINK_T_COMMIT, &g, 1, 0, 0);
 }
 
+#ifdef LINK_FAST
+static unsigned display(void) {
+    for (unsigned i = 0; i < CHUNKS_PER_TICK && k.cursor < CHUNKS; i++) {
+        unsigned c = k.cursor++;
+        uint32_t s = chunk_sum(c);
+        if (s != sums[c]) {
+            sums[c] = s;
+            k.dirty = 1;
+            k.runs++;
+            return chunk_frame(c);
+        }
+    }
+    if (k.cursor < CHUNKS)
+        return 0;
+    k.cursor = 0; /* sweep complete */
+    if (k.dirty || k.commit_due)
+        return commit_frame();
+    if (k.passes - k.last_refresh >= REFRESH_TICKS) {
+        unsigned c = k.refresh_at;
+        k.refresh_at = c + 1 >= CHUNKS ? 0 : c + 1;
+        k.last_refresh = k.passes;
+        k.refreshes++;
+        k.commit_due = 1;
+        return chunk_frame(c);
+    }
+    return 0;
+}
+#else
 static unsigned display(void) {
     unsigned end = k.cursor + SCAN_PER_TICK;
     if (end > LINK_BLOCK)
@@ -403,6 +588,7 @@ static unsigned display(void) {
     }
     return 0;
 }
+#endif
 
 static unsigned stats_frame(void) {
     uint8_t s[sizeof(struct link_stats)];
@@ -450,6 +636,22 @@ static unsigned next_frame(void) {
     unsigned mode = link_mode;
     if (mode == PROBE || msg_poll || (mode == MIRROR && k.passes - peer.last >= STATS_TICKS)) {
         if (mode == PROBE) link_mode = QUIET;
+#ifdef LINK_FAST
+        if (fast.offered) { /* unanswered: an older XIAO, or a lost frame */
+            fast.offered = 0;
+            fast.unanswered++;
+            fast.fail_at = k.passes;
+        } else if (!fast.on && !fast.due && peer.accepted && k.passes - fast.last_ok < 2 * STATS_TICKS &&
+                   (!fast.fail_at || k.passes - fast.fail_at >= FAST_RETRY) && dtc_free()) {
+            uint8_t o[6] = {LINK_CAPS_OFFER, 0, 0, 0, 0, LINK_BRR_FAST};
+            peer.last = k.passes;
+            put32(peer.seq, k.passes);
+            peer.pending = 1;
+            fast.offered = 1;
+            for (unsigned i = 0; i < 4; i++) o[1 + i] = peer.seq[i];
+            return encode_typed(WIRE, LINK_T_CAPS, o, sizeof o, 0, 0);
+        }
+#endif
         uint8_t kind = LINK_POLL;
         peer.last = k.passes;
         put32(peer.seq, k.passes);
@@ -469,6 +671,10 @@ static unsigned next_frame(void) {
 
 static void sci_off(void) {
     SCR = 0;
+#ifdef LINK_FAST
+    fast_stop();
+    fast.due = fast.offered = 0;
+#endif
 #ifdef LINK_DUPLEX
     R(0x8c060) &= ~0x20u;
     input.active = peer.pending = 0;
@@ -509,8 +715,22 @@ void tick(void) {
         R(0x8c060) &= ~0x20u;
         k.n = k.on = input.active = peer.pending = 0;
         k.wire_lost++;
+#ifdef LINK_FAST
+        fast_stop();
+        fast.due = fast.offered = 0;
+#endif
     }
     if (k.on && (SCR & 0x10)) receive();
+#endif
+#ifdef LINK_FAST
+    if (k.on) {
+        if (fast.due && !k.n && (SSR & 4)) {
+            fast.due = 0;
+            if (!fast_begin()) fast.fail_at = k.passes;
+        }
+        if (fast.on && k.passes - fast.last_ok > FAST_TIMEOUT && !(k.n && txrec.cra))
+            fast_end();
+    }
 #endif
     if (!k.n) {
         unsigned n = next_frame();
@@ -543,6 +763,27 @@ void tick(void) {
 #else
     if (!(SCR & 0x20))
         SCR = 0x20; /* TE */
+#endif
+#ifdef LINK_FAST
+    if (fast.on && k.pos == k.n) {
+        if (txrec.cra) { /* the DTC is still moving bytes */
+            if (++k.wait < FAST_WAIT) return;
+            k.wire_lost++;
+            fast_end();
+            return;
+        }
+        if (SSR & 4) { /* last byte shifted out */
+            SCR &= (uint8_t)~0x80u;
+            k.n = 0;
+            return;
+        }
+    }
+    if (fast.on && k.pos == 0 && (SSR & 128)) {
+        dtc_kick(k.n);
+        k.pos = k.n;
+        k.wait = 0;
+        return;
+    }
 #endif
     if (k.pos < k.n && (SSR & 128)) {
         TDR_WRITE(WIRE[k.pos++]);

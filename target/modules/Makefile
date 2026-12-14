@@ -7,6 +7,7 @@ BUILD := build
 CFLAGS := -mbig-endian-data -mcpu=rx610 -Os -ffreestanding -fno-builtin \
 	-fno-pic -fno-pie -fdata-sections -ffunction-sections \
 	-Wall -Wextra -Werror -std=c99
+comma := ,
 LDFLAGS := -nostdlib -Wl,-T,module.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 MODULES := status hello chaos tetris gps txprobe hangtest aprsdry rxsnoop aprs aprstx aprsrx
 
@@ -21,7 +22,7 @@ APRSRX_DEFS += -DAPRSRX_CAPTURE
 endif
 
 .PHONY: all clean check
-all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUILD)/ui-demo.bin $(BUILD)/update-entry.bin $(BUILD)/acars.bin $(BUILD)/acarsrx.bin
+all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUILD)/ui-demo.bin $(BUILD)/update-entry.bin $(BUILD)/acars.bin $(BUILD)/acarsrx.bin $(BUILD)/link4.bin
 
 # keep the .elf: nm/map are how a module's live-pokeable data is located
 .SECONDARY:
@@ -122,3 +123,6 @@ $(BUILD)/link1.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../
 # Remote head input from the web page (notes/LINK.md "Remote head input"): link2 plus input.
 $(BUILD)/link3.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
 	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link3.map $< -o $@
+# link4: link3 with DTC transmit at 153,600 (notes/LINK.md "link4"). RAM only.
+$(BUILD)/link4.elf: link0/link0.c link4.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
+	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST -DPARSER_MAX=128 $(filter-out -Wl$(comma)-T$(comma)module.ld,$(LDFLAGS)) -Wl,-T,link4.ld -Wl,-e,_tick -Wl,-Map,$(BUILD)/link4.map $< -o $@
