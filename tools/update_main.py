@@ -211,7 +211,8 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
     trigger = dbg.peek(port, FLASH + 0x480, 8)
     if trigger not in (b"1.54-E00", b"1.55-E00", b"1.56-E00", b"1.57-E00", b"1.58-E00",
                        b"1.59-E00", b"1.60-E00",
-                       b"1.61-E00", b"1.62-E00", b"1.63-E00", b"1.64-E00", b"1.65-E00", b"1.66-E00", b"1.67-E00", b"1.68-E00"):
+                       b"1.61-E00", b"1.62-E00", b"1.63-E00", b"1.64-E00", b"1.65-E00", b"1.66-E00", b"1.67-E00", b"1.68-E00",
+                       b"1.71-E00", b"1.73-E00", b"1.80-E00"):
         raise ValueError(f"remote entry is unqualified for {trigger!r}")
     if trigger == candidate_main:
         raise ValueError("candidate and installed MAIN triggers match")
@@ -220,6 +221,10 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
     binary = utility.read_bytes()
     if not binary or len(binary) > ENTRY_SIZE or len(binary) % 4:
         raise ValueError("invalid update-entry utility size")
+    if trigger in (b"1.73-E00", b"1.80-E00"):
+        # Use short RAM frames at 9600 baud. Always verify the entire
+        # utility before requesting the one-shot reset.
+        port.layout = dict(port.layout, read=32, write=32)
     dbg.upload(port, binary, ENTRY_AT)
     response = port.request(f"C{ENTRY_AT:08X}", timeout=1)
     if response is not None:
@@ -241,10 +246,10 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
     return block
 
 
-def enter_and_return(utility, path, baud):
+def enter_and_return(utility, path, baud, *, from_head=None):
     port = dbg.Port(path, baud)
     try:
-        identity = enter_listener(port, utility)
+        identity = enter_listener(port, utility, controller_version=from_head)
         versions = patcher.parse_identity_block(identity)
         close_update(identity, versions,
                      lambda data, wait: write_all(port.fd, data, wait),
@@ -397,6 +402,8 @@ def main():
                              help="expected installed CONTROLLER version for the MAIN-only operation")
     cycle = commands.add_parser("check-entry", help="remotely enter update mode, query identity and return")
     cycle.add_argument("utility", type=Path)
+    cycle.add_argument("--from-head", type=lambda value: value.encode("ascii"),
+                       help="expected installed CONTROLLER version for the no-write cycle")
     cycle.add_argument("--baud", type=int, default=9600)
     entry = commands.add_parser("enter", help="leave the radio in the app update listener for the vendor updater")
     entry.add_argument("utility", type=Path)
@@ -414,7 +421,7 @@ def main():
             write_main(args.candidate, args.stock, args.port, args.enter_with, args.baud,
                        expected_sha256=args.expect_sha256, from_head=args.from_head)
         elif args.command == "check-entry":
-            enter_and_return(args.utility, args.port, args.baud)
+            enter_and_return(args.utility, args.port, args.baud, from_head=args.from_head)
         elif args.command == "enter":
             port = dbg.Port(args.port, args.baud)
             try:

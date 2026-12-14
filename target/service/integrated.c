@@ -1,5 +1,8 @@
 /* Permanent receiver + timed TX, entered only after stock QUICK recovery. */
 #include "layout.h"
+#include "../aprs_channel.h"
+
+static uint8_t running_channel, running_band;
 #include "../platform/plat.h"
 #include "../aprs_fixed.h"
 #include "../ui/aprs_target.h"
@@ -7,6 +10,7 @@
 
 void aprsrx_init(void);
 int aprsrx_rx_set(unsigned);
+int aprsrx_rx_available(unsigned);
 void aprsrx_rx_step(unsigned);
 void integrated_rx_page(uint8_t *, struct overlay *);
 void integrated_status_page(uint8_t *, struct overlay *);
@@ -28,7 +32,8 @@ static uint32_t rd32(uint32_t a) { return *(volatile uint32_t *)a; }
 
 static void snapshot(void *ctx, struct aprs_service_input *out)
 {
-    uint32_t hz = rd32(0x670u);
+    unsigned side = aprs_owner;
+    uint32_t hz = side < 2u ? rd32(0x670u + 0x20u * side) : 0;
     unsigned phase = RUNNER->base.phase;
     (void)ctx;
     out->now_ms = 0;
@@ -36,7 +41,10 @@ static void snapshot(void *ctx, struct aprs_service_input *out)
     out->tx_active = phase >= BEACON_PHASE_REQUEST && phase <= BEACON_PHASE_RELEASE;
     out->tx_due = (RUNNER->base.armed || (RUNNER->base.flags & BEACON_MANUAL)) && phase == BEACON_PHASE_IDLE &&
         (RUNNER->base.flags & BEACON_READY);
-    out->rx_eligible = !aprs_settings_busy() && RXCTL == 1 && !RXFAULT && hz >= 144389800u && hz <= 144390200u &&
+    out->rx_eligible = side < 2u && !aprs_settings_busy() && RXCTL == 1 && !RXFAULT &&
+        aprs_tuned(aprs_channel, hz) && rd8(0x122aau + 0x39u * side) == 0 &&
+        (!RXSTATE || (running_band == side && running_channel == aprs_channel)) &&
+        aprsrx_rx_available(side) &&
         !rd8(0x11d3bu) && !(rd8(0x12422u) & 0x80u) && !(rd8(0x675u) & 0x80u) && !(rd8(0x695u) & 0x80u) &&
         !(rd8(0x88170u) & 8u) && !(rd8(0xe686u) & 0xf1u) && !(rd8(0xe687u) & 0x40u);
 }
@@ -45,6 +53,10 @@ static int rx_set(void *ctx, unsigned enabled)
     int ok;
     (void)ctx;
     ok = aprsrx_rx_set(enabled);
+    if (ok && enabled) {
+        running_band = aprs_owner;
+        running_channel = aprs_channel;
+    }
     if (ok) RXSTATE = enabled ? 1 : 0;
     return ok && !RXFAULT;
 }
@@ -77,6 +89,8 @@ void integrated_reset(void)
     for (p = (uint8_t *)0x1b700u; p < (uint8_t *)0x1b780u; ++p) *p = 0;
     for (p = rx_data_start; p < rx_data_end; ++p) *p = *src++;
     for (p = rx_bss_start; p < rx_bss_end; ++p) *p = 0;
+    aprs_owner = APRS_NONE;
+    aprs_dial_owner = APRS_NONE;
     aprs_beacon_reset();
     aprsrx_init();
     aprs_settings_init();

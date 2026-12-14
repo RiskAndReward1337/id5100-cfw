@@ -6,22 +6,19 @@ Source publication supplies no ready-to-flash Icom image.
 
 ## Normal operation
 
-1. On normal home, find **F3**, then its last **APRS** slot. An assigned stock
-   function wins; we only claim the observed blank slot.
-2. The APRS dashboard shows state, GPS/locator, pending reason/countdown,
-   local TX age, RX health and the latest callsign. Menu opens the APRS
-   action list. Use the dial or Up/Down to navigate and Back to return.
-3. QUICK performs its displayed **ARM TX** or **DISARM TX** command. Entry
-   never arms. Holding QUICK does not repeatedly toggle.
-4. Back exits without changing arming. Reboot disarms. An already active bounded
-   frame may finish after disarm; disarm cancels an unsent pending opportunity.
-5. GPS, correct channel, voice/resource ownership and both-band busy gates all
-   apply. A due beacon waits; it never forces TX through an inhibition. Local
-   TX count is not reception or network-delivery confirmation.
+On MAIN 1.80 with head 1.27, start in dual watch with an idle FM
+memory or VFO focused. Press **F-3 → APRS** to start APRS on that
+side. Its dial cycles three channels. The opposite dial stays stock.
+Tap the focused APRS half for Last Heard, AUTO and BEACON. Back returns
+to dual watch with APRS still running. Press APRS again on that side
+to exit and restore the previous memory or VFO. See the
+[receive-only checklist](TESTING-1.80.md) for controls and transfer.
 
-The action list has Beacon Now, Last Heard and Settings. Settings edits are
-applied or saved through their respective commands. The current build uses
-144.390 MHz and receives on VFO A.
+Boot, exit, moving sides and changing channels disarm AUTO. QUICK acts
+on the displayed selection and can arm AUTO or send a beacon. Only the
+built-in 144.390 MHz channel supports these requests. A pending beacon
+waits for the stock TX selector, GPS, channel and resource gates. Local
+frame counts alone cannot establish RF reception or network delivery.
 
 ## Build before touching the radio
 
@@ -72,6 +69,10 @@ python3 tools/update_main.py readback "$candidate"        # --full for all 1 MiB
 ```
 
 If the head is not stock, pass `--from-head <installed CONTROLLER version>`.
+For a no-write remote round trip from 1.73 with the 1.27 head, use
+`python3 tools/update_main.py check-entry target/modules/build/update-entry.bin --from-head 1.27-000`.
+This checks the remote entry path. The physical QUICK drill below also
+tests the power-on key path.
 The transfer takes several minutes. If it is interrupted, the radio falls back
 to the resident boot server; recover as described under stock restore below.
 

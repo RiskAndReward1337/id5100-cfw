@@ -70,6 +70,31 @@ def main():
         text = disasm(address, 4)
         assert re.search(rf"bsr\.a\s+0x{plat[symbol]:x}\b", text), text
         listings.append(text)
+    dial_site = 0xfff3b6e5
+    dial_lo = (dial_site - 0xfff00000) & ~3
+    dial_hi = dial_lo + 8
+    native_dial = "_aprs_dial_entry" in svc
+    if native_dial:
+        text = disasm(dial_site, 5)
+        assert re.search(rf"bsr\.a\s+0x{svc['_aprs_dial_entry']:x}\b", text), text
+        assert re.search(r"fff3b6e9:.*\bnop\b", text), text
+        listings.append(text)
+        # The hook's aligned words include three bytes of adjoining code.
+        def cpu_words(raw):
+            return b"".join(raw[i:i+4][::-1] for i in range(0, len(raw), 4))
+        old = cpu_words(stock[dial_lo:dial_hi])
+        new = cpu_words(image[dial_lo:dial_hi])
+        assert old[1:6] == bytes.fromhex("5b7139091c")
+        assert new[:1] == old[:1] and new[6:] == old[6:]
+        start = svc["_aprs_dial_entry"]
+        gate = disasm(start, svc["_aprs_dial_entry_end"] - start)
+        for literal in (0x1c000, 0x4e49374f, svc["_aprs_dial_owner"], 0x13983, 0x139d7,
+                        0xacfc, 0xcfc, 0xce9, 0x12005, svc["_aprs_dial_steps"], 0xfff3d2f0):
+            assert f"0x{literal:x}" in gate, gate
+        assert re.search(r"movu\.b\s+r7, r1.*\n.*0xfff3d2f0, r14.*\n.*jmp\s+r14", gate), gate
+        listings.append(gate)
+    else:
+        assert image[dial_lo:dial_hi] == stock[dial_lo:dial_hi], "stock dial path changed"
     ui = image[0x3abf8:0x3ac00]
     ui_cpu = b"".join(ui[i:i+4][::-1] for i in range(0, len(ui), 4))
     stock_ui = stock[0x3abf8:0x3ac00]
@@ -102,7 +127,8 @@ def main():
     report = dict(exe=str(a.exe), sha256=hashlib.sha256(a.exe.read_bytes()).hexdigest(),
                   trigger=image[0x480:0x488].decode("ascii"),
                   protected_tail_identical=True, other_images_identical=True, ui_status_revision=revision,
-                  scheduler_stock=True, checked_hooks=len(hooks),
+                  scheduler_stock=True, checked_hooks=len(hooks) + int(native_dial),
+                  native_dial_hook=native_dial,
                   payload_bytes=len(payload), receiver_ram_bytes=svc["__rx_bss_end"]-0x1e800)
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

@@ -12,6 +12,20 @@ sys.path.insert(0, str(ROOT))
 import dbg
 
 
+def channel_status(raw):
+    """Read the rev 1 APRS session prefix shared with target/ui/aprs_target.c."""
+    if len(raw) != 8 or raw[0] != 1:
+        return dict(state="unknown", owner=None, tx_allowed=False)
+    _, active, band, wanted, pending, restoring, confirmed, profile = raw
+    if not active or band > 1:
+        return dict(state="off", owner=None, tx_allowed=False)
+    ready = not pending and not restoring and confirmed == band
+    return dict(state="restoring" if restoring else "ready" if ready else "tuning",
+                side="AB"[band], owner="AB"[band] if ready else None, channel=wanted+1,
+                baud=(9600 if profile & 1 else 1200) if ready else None,
+                tx_allowed=ready and bool(profile & 2))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--port", default=None)
@@ -22,7 +36,10 @@ def main():
         version = dbg.peek(p, 0xfff00480, 8).decode("ascii", "replace")
         run = dbg.peek(p, 0x1c310, 80)
         valid = run[:4] == b"RUN1" and int.from_bytes(run[52:54], "big") in (3, 4)
+        channel = channel_status(dbg.peek(p, 0x1c3c8, 8)) if version >= "1.80" else None
         if a.command != "status":
+            if channel and a.command in ("arm", "beacon") and not channel["tx_allowed"]:
+                raise SystemExit("Select a confirmed TX-capable APRS channel on Home first")
             if not valid or dbg.peek(p, 0x1c3f0, 4) != b"SVC1":
                 raise SystemExit("arm/disarm requires the combined service and status revision 3 or 4")
             if a.command=="beacon" and dbg.peek(p,0x1c800,4)!=b"SET1":
@@ -68,6 +85,11 @@ def main():
                 ssid=cfg[7],comment=cfg[32:57].split(b"\0")[0].decode("ascii","replace"),
                 path_count=cfg[57],tx_band="B" if cfg[61]&1 else "A",rx_band="A",units="km" if cfg[61]&2 else "mi",
                 interval_s=int.from_bytes(cfg[62:64],"big"))
+        if channel:
+            report["aprs"] = channel
+            if "settings" in report:
+                report["settings"].update(rx_band=channel["owner"],
+                                          tx_band=channel["owner"] if channel["tx_allowed"] else None)
         if version in ("1.50-E00", "1.51-E00", "1.52-E00", "1.53-E00"):
             flash = dbg.peek(p, 0x1cbc0, 8)
             if flash[:4] == b"DFL1":

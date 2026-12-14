@@ -23,7 +23,7 @@ import dbg
 
 ROOT = Path(__file__).resolve().parents[1]
 RSSI = {"A": 0x880A2, "B": 0x88044}
-FREQ = {"A": 0x670, "B": 0x684}
+FREQ = {"A": 0x670, "B": 0x690}
 
 
 def coordinate(text: bytes, degree_digits: int) -> float | None:

@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "aprs_target.c"
 uint8_t aprs_ui_test_ram[0x20000] __attribute__((aligned(4)));
 static uint32_t mapped;
@@ -49,6 +50,28 @@ static void w32(unsigned a, uint32_t n)
 {
     for (unsigned i = 0; i < 4; ++i) aprs_ui_test_ram[a+i] = (uint8_t)(n >> (24-i*8));
 }
+static unsigned tune_calls, hold_feedback;
+#define A_RX channel_rx(0)
+#define A_WORK channel_work(0)
+static int dial_steps[2];
+int aprs_test_dial_take(unsigned b)
+{
+    int delta=dial_steps[b];
+    dial_steps[b]=0;
+    return delta;
+}
+static void confirm_band(unsigned b,unsigned hz)
+{
+    w32(channel_rx(b),hz); w32(0xb20+4*b,hz); w32(0xb2c+4*b,hz);
+}
+static void confirm_a(unsigned hz) { confirm_band(0,hz); }
+void aprs_test_tune_band(unsigned b,uint32_t hz)
+{
+    ++tune_calls;
+    assert(rd32(channel_work(b))==hz);
+    assert(aprs_owner==APRS_NONE);
+    if (!hold_feedback) confirm_band(b,hz);
+}
 static void key(unsigned cls, unsigned code)
 {
     aprs_ui_test_ram[0x12046] = aprs_ui_test_ram[0x12002] = (uint8_t)cls;
@@ -67,6 +90,9 @@ static void reset(void)
     w32(0x1c3f0, 0x53564331); w32(BEACON_STATUS_ADDR, BEACON_STATUS_MAGIC);
     aprs_ui_test_ram[BEACON_STATUS_ADDR + offsetof(struct beacon_status, rev)+1] = BEACON_STATUS_TIMED_REV;
     aprs_ui_test_ram[0xce9] = 3; memcpy(aprs_ui_test_ram+0xe28, "F-3  ", 5);
+    aprs_ui_test_ram[0x1397b]=0x80;
+    tune_calls=hold_feedback=aprs_channel=0;
+    w32(A_WORK,144390000); confirm_a(144390000);
     aprs_settings_init();
     aprs_ui_tick();
 }
@@ -88,6 +114,269 @@ static void w16(unsigned a, unsigned n)
 {
     aprs_ui_test_ram[a] = (uint8_t)(n >> 8); aprs_ui_test_ram[a + 1] = (uint8_t)n;
 }
+static void press(unsigned code)
+{
+    key(0x1d,code);
+    assert(!aprs_ui_action(0x21));
+    release();
+}
+
+static void preview_drive(const char *name);
+static void test_radar_channels(void)
+{
+    uint8_t *page = aprs_ui_test_ram + 0xd1c;
+    const unsigned armed = BEACON_STATUS_ADDR + offsetof(struct beacon_status, armed);
+    int x,y;
+    aprs_geo_offset(90,49,&x,&y); assert(x==49 && !y);
+    aprs_geo_offset(180,49,&x,&y); assert(!x && y==49);
+    assert(aprs_tuned(1,144349800) && !aprs_tuned(1,144349799));
+    assert(aprs_tuned(2,440800200) && !aprs_tuned(2,440800201));
+    assert(!aprs_tuned(3,144390000));
+    reset(); open_view();
+    memcpy(aprs_ui_test_ram+0x12038,"127000",6);
+    page[0]=9; page[1]=85;
+    press(1);
+    EDITOR->selected=FIELD_RADAR;
+    aprs_ui_page(page); press(4); aprs_ui_page(page);
+    w32(A_RX,0); aprs_ui_page(page);
+    assert(EDITOR->page==EDITOR_RADAR && page_row(2,"A off channel"));
+    w32(0x670,144390000); aprs_ui_page(page);
+    assert(page_row(2,"Waiting for GPS"));
+    aprs_ui_test_ram[0x13909]=1;
+    aprs_ui_test_ram[0x14d00]=0x20;
+    memcpy(aprs_ui_test_ram+0x14d0f,"47168700N122204110W",19);
+    aprs_ui_page(page); assert(page_row(2,"Waiting for RX"));
+    HEARD->count=1;
+    strcpy(HEARD->entries[0].call,"K7TEST");
+    HEARD->entries[0].position.latitude=47*60000+16870+18000;
+    HEARD->entries[0].position.longitude=-(122*60000+20411);
+    HEARD->entries[0].has_position=1;
+    aprs_ui_page(page);
+    assert(EDITOR->zoom==3 && EDITOR->visible==1);
+    preview_drive("radar-fit");
+    --aprs_ui_test_ram[0x12049]; aprs_ui_tick(); aprs_ui_page(page);
+    preview_drive("radar-range");
+    assert(!EDITOR->visible && page_row(2,"Outside range") && page_row(4,"      "));
+    --aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    HEARD->count=APRS_HEARD_CAPACITY;
+    for (unsigned i=0;i<HEARD->count;++i) {
+        struct aprs_heard_entry *e=&HEARD->entries[i];
+        strcpy(e->call,"K7ABC");
+        e->position.latitude=47*60000+16870+100*i;
+        e->position.longitude=-(122*60000+20411);
+        e->has_position=1;
+    }
+    aprs_ui_page(page);
+    assert(EDITOR->visible==12 && EDITOR->radar_valid && page_row(2,"K7ABC"));
+    HEARD->entries[0].motion=42;
+    aprs_ui_page(page);
+    assert(EDITOR->radar_valid && ADL_RECORD[0]=='A');
+    HEARD->entries[0].motion=0;
+    assert(ADL_RECORD[0]=='A' && adl_crc(ADL_RECORD,ADL_RECORD[5])==(ADL_RECORD[6]|ADL_RECORD[7]<<8));
+    HEARD->entries[1].repeated=1;
+    ++aprs_ui_test_ram[0x12049]; ++aprs_ui_test_ram[0x1204a];
+    aprs_ui_tick(); aprs_ui_page(page);
+    assert(page_row(0,"RADAR   25 km") && page_row(4,"Via digi"));
+    press(4); assert(EDITOR->page==EDITOR_HEARD_DETAIL);
+    press(8); assert(EDITOR->page==EDITOR_RADAR);
+    w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,now_ms),1800000);
+    aprs_ui_page(page);
+    assert(!EDITOR->radar_valid && page_row(2,"No recent positions"));
+    press(8); EDITOR->selected=FIELD_CHANNEL;
+    aprs_ui_page(page); press(4); press(7);
+    assert(EDITOR->page==EDITOR_CHANNEL && EDITOR->channel==1);
+    w32(armed,1); press(4); assert(!aprs_channel);
+    w32(armed,0); press(4); aprs_ui_tick(); assert(aprs_channel==1 && !HEARD->count);
+    editor_action(EDITOR_ARM); editor_action(EDITOR_SEND);
+    assert(!aprs_ui_test_ram[0x1c3f8]);
+    press(7); press(4); aprs_ui_tick(); assert(aprs_channel==2);
+    press(7); press(4); aprs_ui_tick(); assert(!aprs_channel);
+}
+
+static void preview_home(const char *name)
+{
+    uint8_t block[0x444]={0};
+    const char *dir=getenv("ID5100_PREVIEW");
+    char path[512];
+    assert(ADL_RECORD[0]=='A' && adl_crc(ADL_RECORD,ADL_RECORD[5])==(ADL_RECORD[6]|ADL_RECORD[7]<<8));
+    if (!dir) return;
+    block[5]=2; block[0x55]=rd8(0xce9); block[0x68]=0x40; block[0x440]=1;
+    memcpy(block+ADL_OFFSET,ADL_RECORD,256);
+    assert(snprintf(path,sizeof path,"%s/home-%s.blk",dir,name)<(int)sizeof path);
+    FILE *out=fopen(path,"wb");
+    assert(out && fwrite(block,1,sizeof block,out)==sizeof block && !fclose(out));
+}
+static void native_press(unsigned b)
+{
+    aprs_ui_test_ram[0x1397b]=0x8b | (b<<6);
+    aprs_ui_test_ram[0xce9]=3+b;
+    mapped=0;
+    key(3+b,0x17);
+    assert(!aprs_ui_action(0x21));
+    aprs_ui_tick();
+    assert(!aprs_ui_action(0x22));
+    release();
+    assert(!STATE->owned && !STATE->pending_open);
+}
+static void test_last_heard_back(void)
+{
+    /* The stock screen stack can pop before the display block has been
+     * rebuilt. Exercise both a stale panel and a cleared Home header. */
+    for (unsigned b=0;b<2;++b) {
+        unsigned original=b?441700000:146520000;
+        reset();
+        memcpy(aprs_ui_test_ram+0x12038,"127000",6);
+        aprs_ui_test_ram[0xcfc]=0x40;
+        w32(channel_work(b),original);
+        confirm_band(b,original);
+        native_press(b);
+        dial_steps[b]=1;
+        aprs_ui_tick(); aprs_ui_tick();
+        assert(aprs_channel==1 && channel_ready());
+        for (unsigned pass=0;pass<2;++pass) {
+            key(3+b,b?0x24:0x0d);
+            assert(!aprs_ui_action(0x21));
+            aprs_ui_tick(); release();
+            assert(STATE->owned && EDITOR->page==EDITOR_STATUS && !tune.legacy);
+            aprs_ui_test_ram[0xcfc]=0;
+            aprs_ui_tick();
+            assert(aprs_owner==b);
+            screen(0,0);
+            if (pass) aprs_ui_test_ram[0xce9]=3+b;
+            release();
+            assert(!STATE->owned && aprs_owner==b && !tune.restoring);
+            aprs_ui_test_ram[0xce9]=3+b;
+            aprs_ui_test_ram[0xcfc]=0x40;
+            aprs_ui_tick();
+            assert(side_state.shown && side_state.side==b && aprs_dial_owner==b);
+            assert(aprs_channel==1 && rd32(channel_work(b))==144350000 && tune_calls==2);
+        }
+        dial_steps[b]=1; aprs_ui_tick(); aprs_ui_tick();
+        assert(aprs_channel==2 && rd32(channel_work(b))==440800000);
+        native_press(b);
+        assert(!tune.active && rd32(channel_work(b))==original);
+    }
+}
+static void test_native(void)
+{
+    const uint8_t records[2][16]={
+        {0x1a,0x46,0x13,0, 0,0x4c,0x4b,0x40, 0,0,8,14,0x40,0x20,0x80,0},
+        {0x1a,0x53,0xce,0xa0, 0,0x4c,0x4b,0x40, 0,0,0,14,0x48,0x34,0x81,0}
+    };
+    for (unsigned b=0;b<2;++b) {
+        dashboard_in.runner_valid=dashboard_in.rx_valid=dashboard_in.rx_state=1;
+        unsigned other=1-b;
+        reset();
+        memcpy(aprs_ui_test_ram+0x12038,"127000",6);
+        aprs_ui_test_ram[0xcfc]=0x40;
+        for (unsigned i=0;i<2;++i) {
+            memcpy(aprs_ui_test_ram+channel_work(i),records[i],16);
+            aprs_ui_test_ram[0x13981+i]=i?0x27:0x2f;
+            confirm_band(i,rd32(channel_work(i)));
+        }
+        assert(aprs_owner==APRS_NONE && aprs_dial_owner==APRS_NONE);
+        native_press(b);
+        assert(!pushes && side_state.shown && side_state.side==b);
+        assert(tx_channel() && aprs_owner==b && aprs_dial_owner==b);
+        assert(memmem(ADL_RECORD,ADL_SIZE,"APRS 1 144.390 1200",19));
+        preview_home(b?"b":"a");
+        assert(!rd32(channel_work(b)+4) && !(rd8(channel_work(b)+12)&12));
+        assert(!memcmp(aprs_ui_test_ram+channel_work(other),records[other],16));
+        w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status,armed),1);
+        aprs_ui_test_ram[0x1b705]=1;
+        dial_steps[b]=-1; aprs_ui_tick();
+        assert(aprs_owner==APRS_NONE && rd32(channel_work(b))==144390000 && !tx_channel());
+        w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status,armed),0);
+        aprs_ui_tick(); assert(tune_calls==1);
+        aprs_ui_test_ram[0x1b705]=0;
+        aprs_ui_tick(); aprs_ui_tick();
+        assert(aprs_owner==b && aprs_channel==2 && !tx_channel() && rd32(channel_work(b))==440800000);
+        preview_home(b?"uhf-b":"uhf-a");
+        dial_steps[b]=1; aprs_ui_tick(); aprs_ui_tick();
+        assert(tx_channel() && !aprs_channel);
+        native_press(other);
+        w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,now_ms),4500);
+        aprs_ui_tick();
+        assert(aprs_owner==b && !tune.prompt);
+        native_press(other);
+        assert(tune.prompt && aprs_owner==b && side_state.warn);
+        preview_home(b?"move-to-a":"move-to-b");
+        native_press(other);
+        aprs_ui_tick();
+        assert(aprs_owner==other && tx_channel() && !memcmp(aprs_ui_test_ram+channel_work(b),records[b],16));
+        native_press(other);
+        assert(!tune.active && aprs_owner==APRS_NONE && !side_state.shown);
+        assert(!memcmp(aprs_ui_test_ram+channel_work(other),records[other],16));
+        native_press(b);
+        w16(0x1233b+2*b,3); /* a different memory with same frequency wins */
+        aprs_ui_tick();
+        assert(!tune.active && !side_state.shown && rd32(channel_work(b))==144390000);
+        aprs_ui_test_ram[channel_work(b)+9]=5;
+        native_press(b);
+        assert(!tune.active && aprs_owner==APRS_NONE && side_state.warn);
+        w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,now_ms),8000);
+        aprs_ui_tick(); assert(!side_state.shown);
+    }
+}
+
+static void test_channel_dial(void)
+{
+    uint8_t *page=aprs_ui_test_ram+0xd1c;
+    reset(); open_view(); hold_feedback=1;
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    assert(tune_calls==2 && rd32(A_WORK)==144350000 && !aprs_channel && tune.pending);
+    aprs_ui_page(page);
+    assert(!EDITOR->displayed_auto && !EDITOR->displayed_beacon);
+    confirm_a(144350000); aprs_ui_tick();
+    assert(aprs_channel==1 && !tune.pending);
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    assert(rd32(A_WORK)==440800000 && aprs_channel==1);
+    confirm_a(440800000); aprs_ui_tick(); assert(aprs_channel==2);
+    page[0]=9; page[1]=85;
+    memset(&dashboard_in,0,sizeof dashboard_in);
+    dashboard_in.runner_valid=dashboard_in.rx_valid=1;
+    preview_drive("channel-3");
+    assert(page_row(0,"APRS 3 440.800 9600"));
+    assert(buttons.beacon_state==ADL_BEACON_RX_ONLY && !EDITOR->displayed_auto && !EDITOR->displayed_beacon);
+    screen(0,0); release(); assert(rd32(A_WORK)==144390000);
+    confirm_a(144390000); aprs_ui_tick(); assert(aprs_channel==2 && !tune.active);
+    assert(!aprs_ui_test_ram[0x1c3f8]);
+    reset(); open_view();
+    --aprs_ui_test_ram[0x12049]; aprs_ui_tick(); aprs_ui_tick();
+    assert(aprs_channel==2);
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick(); aprs_ui_tick();
+    assert(!aprs_channel && tune.active);
+    w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status,armed),1);
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    assert(!aprs_channel && tune_calls==3);
+    reset(); open_view(); hold_feedback=1;
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    assert(tune_calls==2 && tune.wanted==2);
+    confirm_a(144350000); aprs_ui_tick();
+    assert(tune_calls==3 && rd32(A_WORK)==440800000 && !aprs_channel);
+    confirm_a(440800000); aprs_ui_tick(); assert(aprs_channel==2);
+    screen(0x21,2); release();
+    assert(STATE->suspended && rd32(A_WORK)==440800000);
+    screen(0,0); release();
+    confirm_a(144390000); aprs_ui_tick(); assert(!tune.active && aprs_channel==2);
+    reset(); open_view(); hold_feedback=1;
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    w32(BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,now_ms),1600);
+    aprs_ui_tick(); aprs_ui_tick();
+    assert(tune_calls==3 && !tune.active && !aprs_channel);
+    reset(); open_view();
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick();
+    w32(A_WORK,146520000); screen(0,0); release();
+    assert(tune_calls==2 && rd32(A_WORK)==146520000 && !tune.active);
+    reset(); w32(A_WORK,146520000); confirm_a(146520000); open_view();
+    assert(rd32(A_WORK)==144390000 && tune.origin.hz==146520000);
+    screen(0,0); release(); aprs_ui_tick();
+    assert(rd32(A_WORK)==146520000 && !tune.active);
+    reset(); aprs_ui_test_ram[A_WORK+9]=5; open_view();
+    ++aprs_ui_test_ram[0x12049]; aprs_ui_tick(); assert(!tune_calls);
+}
+
 static void test_monitor(void)
 {
     uint8_t *page = aprs_ui_test_ram + 0xd1c;
@@ -102,8 +391,8 @@ static void test_monitor(void)
     w32(BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, now_ms), 50000);
     aprs_ui_page(page);
     /* Main page: status title over Last Heard; Auto and Beacon are buttons. */
-    assert(page_row(0, "LAST HEARD ") && page_row(2, "  No stations heard yet"));
-    assert(page_row(6, "                          ") && details_visible());
+    assert(page_row(0, "APRS 1 144.390") && page_row(2, "  No stations heard yet"));
+    assert(page_row(6, "  A channel   B list") && details_visible());
     assert(EDITOR->displayed_auto == 'D' && EDITOR->displayed_beacon == 'N');
     assert(buttons.focus == 1 && buttons.auto_state == ADL_AUTO_ON && !strcmp(buttons.count, "0:30"));
     assert(buttons.beacon_state == ADL_BEACON_READY && !strcmp(buttons.info[0], "TX A") && !strcmp(buttons.info[1], "0 sent"));
@@ -120,11 +409,11 @@ static void test_monitor(void)
     assert(page_row(2, "  K7ABC-9   30s ") && page_row(3, "  NI7O      50s "));
     assert(page_row(4, "                          ")); /* no GPS: no invented range */
     aprs_settings_state()->active.band = 1;
-    aprs_ui_page(page); assert(page_row(0, "LAST HEARD ") && !strcmp(buttons.info[0], "TX B"));
+    aprs_ui_page(page); assert(page_row(0, "APRS 1 144.390") && !strcmp(buttons.info[0], "TX A"));
     dashboard_in.pending = 1; dashboard_in.wait_reason = 2; aprs_ui_page(page);
-    assert(page_row(0, "ARMED B  WAIT GPS")); dashboard_in.pending = 0;  /* waits take the title */
+    assert(page_row(0, "ARMED A  WAIT GPS")); dashboard_in.pending = 0;  /* waits take the title */
     /* The knob and arrows walk Auto, Beacon, then the stations. */
-    aprs_ui_test_ram[0x12049] = 2; aprs_ui_tick(); assert(EDITOR->selected == MAIN_STATIONS);
+    aprs_ui_test_ram[0x1204a] = 2; aprs_ui_tick(); assert(EDITOR->selected == MAIN_STATIONS);
     aprs_ui_page(page); assert(page_row(2, "> K7ABC-9") && !buttons.focus);
     key(0x1d, 4); assert(!aprs_ui_action(0x21) && EDITOR->page == EDITOR_HEARD_DETAIL); release();
     aprs_ui_page(page); assert(page_row(0, "K7ABC-9") && !aprs_ui_test_ram[0x1c3f8]);
@@ -184,6 +473,121 @@ static unsigned frame(uint8_t *out, const char *src, unsigned ssid, int digi)
     memcpy(out + n, ">hello", 6);
     return n + 6;
 }
+/* Optional display blocks for tools/headsim/adl_drill.py. */
+static void preview_drive(const char *name)
+{
+    uint8_t block[0x444]={0}, *page=aprs_ui_test_ram+0xd1c;
+    const char *dir=getenv("ID5100_PREVIEW");
+    char path[512];
+    aprs_ui_page(page);
+    assert(ADL_RECORD[0]=='A' && adl_crc(ADL_RECORD,ADL_RECORD[5])==(ADL_RECORD[6]|ADL_RECORD[7]<<8));
+    if (!dir) return;
+    block[5]=2; block[0x55]=0x1d; block[0x440]=1;
+    memcpy(block+0x88,page,191);
+    memcpy(block+ADL_OFFSET,ADL_RECORD,256);
+    assert(snprintf(path,sizeof path,"%s/panel-%s.blk",dir,name)<(int)sizeof path);
+    FILE *out=fopen(path,"wb");
+    assert(out && fwrite(block,1,sizeof block,out)==sizeof block && !fclose(out));
+}
+
+static void test_radio_pages(void)
+{
+    const unsigned now=BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,now_ms);
+    uint8_t *page=aprs_ui_test_ram+0xd1c,f[128];
+    const char *wx="!4716.87N/12220.41W_220/012g021t048r012p120h87b10082";
+    reset(); open_view();
+    memcpy(aprs_ui_test_ram+0x12038,"127000",6);
+    page[0]=9; page[1]=85;
+    aprs_ui_test_ram[0x13909]=1;
+    aprs_ui_test_ram[0x14d00]=0x20;
+    memcpy(aprs_ui_test_ram+0x14d0f,"47168700N122204110W",19);
+    dashboard_in.gps_valid=dashboard_in.runner_valid=1;
+    w32(0x670,144390000); w32(0x690,146520000);
+    w32(now,50); aprs_ui_test_ram[0x685]=128; test_rssi[0]=720;
+    aprs_ui_tick();
+    w32(now,18000);
+    press(1);
+    EDITOR->selected=FIELD_ACTIVITY; aprs_ui_page(page); press(4);
+    assert(EDITOR->page==EDITOR_ACTIVITY);
+    for (unsigned i=0;i<5;++i) {
+        WATCH->slot[i].hz=144390000+12500*i;
+        WATCH->slot[i].history=0x7559a>>(2*i);
+    }
+    preview_drive("activity"); press(4);
+    assert(WATCH->slot[0].pinned);
+    press(0x0a); assert(DRIVE->group==1 && !WATCH->slot[0].pinned);
+    press(0x0a); press(0x0a);
+    assert(DRIVE->group==0 && WATCH->slot[0].pinned);
+#ifndef APRS_MEMORY_NAMES
+    assert(!strcmp(memory_name(146520000),"TEST SIMPLEX") && !memory_name(111111111));
+#endif
+    for (unsigned i=0;i<8;++i) observe(441000000+25000*i,1,420,18000);
+    assert(WATCH->slot[0].hz==144390000);
+    press(8); EDITOR->selected=FIELD_WX; press(4);
+    ring_written=0;
+    unsigned n=frame(f,"K7WX",1,1)-6;
+    memcpy(f+n,wx,strlen(wx));
+    ring_put(f,n+strlen(wx)); aprs_ui_tick();
+    assert(traffic.wx[0].temp==48 && traffic.wx[0].pressure==10082);
+    assert(traffic.wx[0].located && traffic.wx[0].humidity==87 && traffic.wx[0].rain==12);
+    assert(traffic.total==1 && !traffic.direct && traffic.hops[0].count==1);
+    assert(HEARD->entries[0].motion==255);
+    preview_drive("weather");
+    const char *other="_10090556c220s004g005t-03r000h00b09900";
+    n=frame(f,"W7TEST",2,0)-6;
+    memcpy(f+n,other,strlen(other));
+    ring_put(f,n+strlen(other)); aprs_ui_tick();
+    assert(traffic.wx[0].temp==-3 && traffic.wx[0].humidity==100);
+    assert(traffic.direct==1 && traffic.total==2);
+    press(8); EDITOR->selected=FIELD_NETWORK; press(4);
+    preview_drive("network");
+    press(4); assert(DRIVE->network && !strcmp(DRIVE->rx.routes[1],"K7WX-1>W7ACC-10*"));
+    preview_drive("paths"); press(4);
+    press(8); EDITOR->selected=FIELD_NEARBY; press(4);
+    preview_drive("nearby"); assert(EDITOR->items>=2);
+    press(7); assert(EDITOR->item==1);
+    aprs_ui_test_ram[0x14d00]=0; aprs_ui_page(page); assert(page_row(2,"Waiting for GPS"));
+    aprs_ui_test_ram[0x14d00]=0x20;
+    press(8); assert(EDITOR->selected==FIELD_NEARBY);
+    press(7); assert(EDITOR->selected==FIELD_ORIENTATION);
+    aprs_ui_page(page); assert(page_row(4,"> Radar view  North up"));
+    press(4); aprs_ui_page(page);
+    assert(DRIVE->heading_up && page_row(4,"> Radar view  Track up"));
+    press(7); assert(EDITOR->selected==0);
+    drive_fix(79000); drive_fix(82000);
+    memcpy(aprs_ui_test_ram+0x14d0f,"47169700N",9);
+    drive_fix(85000); assert(DRIVE->moving && DRIVE->course<5);
+    unsigned cell=DRIVE->coverage_next;
+    observe(146520000u,1,700,85000);
+    assert(DRIVE->coverage[cell].hz==146520000u);
+    w32(now,85000);
+    n=frame(f,"K7TRK",2,0)-6;
+    const char *track="!4718.87N/12220.41W>090/042";
+    memcpy(f+n,track,strlen(track)); ring_put(f,n+strlen(track)); aprs_ui_tick();
+    assert(HEARD->entries[0].motion==46 && DRIVE->rx.far_km10>0);
+    EDITOR->selected=FIELD_RADAR; press(4);
+    preview_drive("track"); assert(page_row(0,"TRACK") && EDITOR->radar_valid);
+    press(0x0a); aprs_ui_page(page); assert(EDITOR->contact==1);
+    press(0x0c); assert(EDITOR->page==EDITOR_HEARD_DETAIL);
+    press(8); press(8);
+    n=frame(f,"K7WX",1,1)-6;
+    memcpy(f+n,wx,strlen(wx));
+    for (unsigned i=0;i<14;++i) {
+        f[n+34]=(uint8_t)('0'+i%10);
+        ring_put(f,n+strlen(wx)); aprs_ui_tick();
+    }
+    assert(DRIVE->rx.graph[0].count==12);
+    EDITOR->selected=FIELD_WX; press(4); press(4); preview_drive("trend");
+    press(4); preview_drive("pressure");
+    assert(DRIVE->graph==2 && !aprs_ui_test_ram[0x1c3f8]);
+    screen(0,0); aprs_ui_test_ram[0xce9]=3; aprs_ui_test_ram[0xc94+0x68]=0x40;
+    release(); aprs_ui_tick(); assert(!STATE->owned && !side_state.shown);
+    native_press(0); assert(ADL_RECORD[3]==ADL_SCREEN_HOME);
+    assert(adl_crc(ADL_RECORD,ADL_RECORD[5])==(ADL_RECORD[6]|ADL_RECORD[7]<<8));
+    test_rssi[0]=0;
+    memset(&dashboard_in,0,sizeof dashboard_in);
+}
+
 static void test_side_events(void)
 {
     const unsigned now = BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, now_ms);
@@ -235,6 +639,10 @@ static void test_side(void)
     assert(rec[0] == 0 && !side_state.shown);        /* B not on 144.390 yet */
     w32(0x670 + 0x20, 144390000u);
     w32(now, 1300); aprs_ui_tick();
+    assert(!side_state.shown); /* tuning a matching frequency cannot enter APRS */
+    w32(channel_work(1),144390000); confirm_band(1,144390000);
+    native_press(1);
+    aprs_ui_test_ram[0xce9]=3;
     assert(rec[0] == 'A' && rec[1] == 'D' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
     assert((rec[6] | rec[7] << 8) == adl_crc(rec, rec[5]) && (aprs_ui_test_ram[0x12423] & 1));
     assert(rec[ADL_HEADER] == ADL_CLEAR && (rec[ADL_HEADER + 1] | rec[ADL_HEADER + 2] << 8) == 160);
@@ -277,7 +685,7 @@ static void test_side(void)
     assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME);
     /* Untuned while on home: cleared. Off home: never touched. */
     w32(0x670 + 0x20, 146520000u); w32(now, 3000); aprs_ui_tick();
-    assert(rec[0] == 0 && !side_state.shown);
+    assert(side_state.warn && aprs_owner==APRS_NONE);
     memset(rec, 0x5a, ADL_SIZE);
     screen(0x21, 0); w32(0x670 + 0x20, 144390000u); w32(now, 4000); aprs_ui_tick();
     assert(rec[0] == 0x5a && rec[ADL_SIZE - 1] == 0x5a);
@@ -562,6 +970,11 @@ int main(void)
     assert(aprs_ui_action(0x21) == 0 && aprs_ui_test_ram[0x1c3f8] == 'A');
     assert(module_calls == 5);
 
+    test_radio_pages();
+    test_last_heard_back();
+    test_native();
+    test_channel_dial();
+    test_radar_channels();
     test_monitor();
     test_side();
     test_menu();

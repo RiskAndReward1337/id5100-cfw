@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from build_platform_hooks import hook
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -19,6 +20,8 @@ INDEX_RECORD0 = 0xFFFA8B6C          # {count, pad[3], list ptr BE, flags}
 PAGE_SLOT_MENU = 0xFFFA4FD0         # screen 1: {handler BE, class, ...}
 MENU_LIST = 0xFFFFAF00
 MENU_ITEM = bytes([1, 0x00, 0x56])
+DIAL_SITE = 0xFFF3B6E5
+DIAL_STOCK = bytes.fromhex("5b7139091c")
 
 
 def menu_patches(image: bytes, menu_entry: int):
@@ -58,17 +61,39 @@ def main():
     ap.add_argument("--persistent-settings", action="store_true", help="stage 2: opt-in private data-flash backend; qualify UI-only stage first")
     ap.add_argument("--aprs-head-title", action="store_true", help="mark APRS pages for the optional head title patch")
     ap.add_argument("--aprs-head-panel", action="store_true", help="mark APRS pages with the shared head layout")
+    ap.add_argument("--aprs-native-dial", action="store_true", help="route home dial steps to the owning APRS side")
     ap.add_argument("--manifest", type=Path, default=ROOT / "patches/platform-integrated.toml")
+    ap.add_argument("--repeater-csv", type=Path, help="private Icom-format PNW repeater directory")
+    ap.add_argument("--memory-file", type=Path, help="owner RT Systems ID-5100 receive labels")
+    ap.add_argument("--aprs-bank", type=Path, help="optional APRS memory-bank CSV (RX only)")
     a = ap.parse_args()
     if len(a.trigger.encode("ascii")) != 8:
         ap.error("trigger must be eight ASCII bytes")
     defines = []
+    if a.aprs_bank:
+        from aprs_bank import generate as generate_bank
+        if generate_bank(a.aprs_bank, ROOT / "work/integrated-build/aprs_bank.inc"):
+            defines.extend(["-DAPRS_BANK", "-I../../work/integrated-build"])
+    if a.memory_file:
+        from pnw_directory import generate_memories
+        folder = ROOT / "work/integrated-build"
+        folder.mkdir(parents=True, exist_ok=True)
+        generate_memories(a.memory_file, folder / "memory_names.inc")
+        defines.extend(["-DAPRS_MEMORY_NAMES", "-I../../work/integrated-build"])
+    if a.repeater_csv:
+        from pnw_directory import generate
+        folder = ROOT / "work/integrated-build"
+        folder.mkdir(parents=True, exist_ok=True)
+        generate(a.repeater_csv, folder / "pnw_records.inc")
+        defines.extend(["-DAPRS_PNW_DIRECTORY", "-I../../work/integrated-build"])
     if a.persistent_settings:
         defines.append("-DAPRS_STORAGE_ENABLE")
     if a.aprs_head_title or a.aprs_head_panel:
         defines.append("-DAPRS_HEAD_TITLE")
     if a.aprs_head_panel:
         defines.append("-DAPRS_HEAD_PANEL")
+    if a.aprs_native_dial:
+        defines.append("-DAPRS_NATIVE_DIAL")
     run("make", "-B", "-C", "target/service", "-f", "firmware.mk", "EXTRA_CPPFLAGS=" + " ".join(defines), "all")
     run("make", "-B", "-C", "target/platform", "BUILD=../../work/platform-integrated",
         "CPPFLAGS=-DBEACON_BUILD -DINTEGRATED_BUILD", "VERIFY_FLAGS=--beacon --integrated", "check")
@@ -97,8 +122,8 @@ sha256 = "{digest}"
 role = "cave-payload"
 reason = "permanent RX, timed measured-fix TX, status and private RAM initializer"
 ''')
-        for address, expected, value, role, reason in menu_patches(
-                (ROOT / "work/images/M_app.bin").read_bytes(), syms["_integrated_menu_entry"]):
+        stock = (ROOT / "work/images/M_app.bin").read_bytes()
+        for address, expected, value, role, reason in menu_patches(stock, syms["_integrated_menu_entry"]):
             out.write(f'''\n[[patch]]
 image = "M_app"
 at = "0x{address:08x}"
@@ -107,6 +132,13 @@ replace = "{value.hex(' ')}"
 role = "{role}"
 reason = "{reason}"
 ''')
+        if a.aprs_native_dial:
+            address, expected, value = hook(stock, "APRS dial", DIAL_SITE, DIAL_STOCK,
+                                            syms["_aprs_dial_entry"])
+            out.write(f'\n[[patch]]\nimage = "M_app"\nat = "0x{address:08x}"\n'
+                      f'expect = "{expected.hex(" ")}"\nreplace = "{value.hex(" ")}"\n'
+                      'role = "code-hook"\ndisplaced_in_payload = false\n'
+                      'reason = "stock dial tune call uses a gated APRS hook with stock argument replay"\n')
         for address, expected, value, reason in (
             (0xfff001e8, 0xfff2451b, 0xfffcdd00, "TPU3 refill through existing platform gate"),
             (0xfff00070, 0xfff64467, syms["_aprs_clock_irq"], "CMT0 100 Hz service clock; resident wrapper unchanged"),

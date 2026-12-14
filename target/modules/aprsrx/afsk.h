@@ -83,6 +83,8 @@ extern int16_t afsk_ytr[AFSK_YTR_N];
 extern uint32_t afsk_ytr_n;
 #endif
 
+void afsk_change_modem(struct afsk *);
+void g3ruh_sample(struct afsk *, int32_t sample);
 void afsk_init(struct afsk *d);
 /* x: raw ADC sample (any DC offset, roughly 0..1023). */
 void afsk_sample(struct afsk *d, int32_t x);

@@ -14,6 +14,9 @@ dispatcher on a head image patched exactly as tools/controller/build_aprs_head.p
   * home-*.blk: the half the APRS side does not own equals stock home pixels;
     a corrupted record leaves stock home untouched;
   * the draw-list image never changes the stock touch decoder's answers.
+
+Use --home-base with a private 0x444-byte dual-watch MAIN RAM snapshot
+to replay the same home draw lists over real memory and key labels.
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ import subprocess
 import sys
 
 from aprs_screen_drill import capture_raster
+from display_drill import SIZE, VISIBLE
 from home_drill import HomeDrill
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +66,11 @@ def adl_image(stock: bytes, build: Path, vectors=True) -> bytes:
 
 def render(image: bytes, block: bytes):
     drill = HomeDrill(image)
+    # Model a running display. At 08031A86 a change in +4 publishes
+    # that byte alone. The full copy also needs a new +440 marker.
+    # Seed only the previous visible state and send the frame intact.
+    drill.head.uc.mem_write(VISIBLE + 4, block[4:5])
+    drill.head.uc.mem_write(VISIBLE + 0x440, bytes([(block[0x440] - 1) & 255]))
     drill.paint(block)
     return drill, bytes(drill.head.uc.mem_read(FRAMEBUFFER, 320 * 128 // 8))
 
@@ -114,8 +123,12 @@ def main():
     parser.add_argument("--reference", type=Path, default=ROOT / "work/releases/panel-1.59/candidate-head.bin")
     parser.add_argument("--build", type=Path, default=ROOT / "work/aprs-side/asm")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--home-base", type=Path, help="dual-watch RAM block from MAIN 0xc94..0x10d7")
     parser.add_argument("--head", type=Path, help="packed candidate-head.bin to check instead of patching here")
     args = parser.parse_args()
+    base = args.home_base.read_bytes() if args.home_base else None
+    if base is not None and (len(base) != SIZE or not 1 <= base[0x55] <= 4 or not base[0x68] & 0x40):
+        parser.error("--home-base needs a 0x444-byte dual-watch Home block")
     stock = args.image.read_bytes()
     reference = args.reference.read_bytes()
     image = adl_image(stock, args.build)
@@ -134,6 +147,10 @@ def main():
     failures = 0
     for path in sorted(args.blocks.glob("*.blk")):
         block = path.read_bytes()
+        if len(block) != SIZE:
+            parser.error(f"{path} has incorrect display block size")
+        if base is not None and path.name.startswith("home-"):
+            block = base[:ADL_OFFSET] + block[ADL_OFFSET:0x440] + base[0x440:]
         drill, frame = render(image, block)
         if args.out:
             png(drill, args.out / (path.stem + ".png"))

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -39,19 +40,19 @@ class Unsupported(Exception):
     pass
 
 
-def load():
+def load(elf=ELF):
     syms = {}
-    for line in subprocess.run([NM, str(ELF)], capture_output=True, text=True,
+    for line in subprocess.run([NM, str(elf)], capture_output=True, text=True,
                                check=True).stdout.splitlines():
         p = line.split()
         if len(p) == 3:
             syms[p[2]] = int(p[0], 16)
     insns = {}
-    out = subprocess.run([OBJDUMP, "-d", "--no-show-raw-insn", str(ELF)],
+    out = subprocess.run([OBJDUMP, "-d", "--no-show-raw-insn", str(elf)],
                          capture_output=True, text=True, check=True).stdout
     addrs = []
     for line in out.splitlines():
-        m = re.match(r"\s*([0-9a-f]{8}):\s+(\S+)\s*(.*)$", line)
+        m = re.match(r"\s*([0-9a-f]+):\s+(\S+)\s*(.*)$", line)
         if m:
             a = int(m.group(1), 16)
             insns[a] = (m.group(2), re.sub(r"\s*<.*>$", "", m.group(3)).strip())
@@ -69,6 +70,7 @@ class Cpu:
         self.mem = dict(mem or {})
         self.writes = []
         self.z = False
+        self.gtu = False
         self.calls = []
 
     def rd32(self, a):
@@ -85,10 +87,11 @@ class Cpu:
         return v & 0xFFFFFFFF
 
     def mem_operand(self, s):
-        m = re.fullmatch(r"(?:(\d+))?\[r(\d+)\]", s)
+        m = re.fullmatch(r"(?:(\d+))?\[r(\d+)(?:,\s*r(\d+))?\]", s)
         if not m:
             raise Unsupported(s)
-        return (int(m.group(1) or 0) + self.r[int(m.group(2))]) & 0xFFFFFFFF
+        index = self.r[int(m.group(3))] if m.group(3) else 0
+        return (int(m.group(1) or 0) + self.r[int(m.group(2))] + index) & 0xFFFFFFFF
 
     def run(self, pc, on_jsr=None, limit=200):
         """Run until control leaves the stub. Returns ('jmp'|'bra'|'rts', target)."""
@@ -96,7 +99,7 @@ class Cpu:
             if pc not in self.insns:
                 raise Unsupported(f"no instruction at 0x{pc:08x}")
             mn, ops = self.insns[pc]
-            a = [x.strip() for x in ops.split(",")] if ops else []
+            a = [x.strip() for x in re.split(r",(?![^\[]*\])", ops)] if ops else []
             if mn == "mov.l" and a[0].startswith("#") and a[1].startswith("r"):
                 self.r[int(a[1][1:])] = self.imm(a[0])
             elif mn == "mov.l" and a[0].startswith("#"):
@@ -107,12 +110,47 @@ class Cpu:
                 self.r[int(a[1][1:])] = self.rd32(self.mem_operand(a[0]))
             elif mn == "mov.l" and a[0].startswith("r") and a[1].startswith("r"):
                 self.r[int(a[1][1:])] = self.r[int(a[0][1:])]
-            elif mn == "cmp" and a[0].startswith("#"):
-                self.z = self.r[int(a[1][1:])] == self.imm(a[0])
+            elif mn == "cmp":
+                lhs = self.r[int(a[1][1:])]
+                rhs = self.imm(a[0]) if a[0].startswith("#") else self.r[int(a[0][1:])]
+                self.z = lhs == rhs
+                self.gtu = lhs > rhs
             elif mn in ("beq.s", "beq.b"):
                 if self.z:
                     pc = int(a[0], 16)
                     continue
+            elif mn in ("bne.b", "bgtu.b"):
+                if (not self.z if mn == "bne.b" else self.gtu):
+                    pc = int(a[0], 16)
+                    continue
+            elif mn in ("movu.b", "movu.w", "mov.b") and a[1].startswith("r"):
+                width = 2 if mn == "movu.w" else 1
+                if a[0].startswith("r"):
+                    value = self.r[int(a[0][1:])] & ((1 << (width * 8)) - 1)
+                else:
+                    start = self.mem_operand(a[0])
+                    value = int.from_bytes(bytes(self.mem.get(start + i, 0) for i in range(width)), "big")
+                if mn == "mov.b" and value & 0x80:
+                    value |= 0xFFFFFF00
+                self.r[int(a[1][1:])] = value
+            elif mn == "mov.b" and a[1].startswith("["):
+                address = self.mem_operand(a[1])
+                value = self.r[int(a[0][1:])] & 0xff
+                self.mem[address] = value
+                self.writes.append((address, value))
+            elif mn == "btst":
+                self.z = not (self.mem.get(self.mem_operand(a[1].removesuffix(".b")), 0) &
+                              (1 << self.imm(a[0])))
+            elif mn in ("add", "sub", "min", "max"):
+                target = int(a[1][1:])
+                lhs = self.r[target]
+                rhs = self.imm(a[0]) if a[0].startswith("#") else self.r[int(a[0][1:])]
+                if mn in ("add", "sub"):
+                    value = lhs + rhs if mn == "add" else lhs - rhs
+                else:
+                    signed = lambda val: val if val < 0x80000000 else val - 0x100000000
+                    value = (min if mn == "min" else max)(signed(lhs), signed(rhs))
+                self.r[target] = value & 0xFFFFFFFF
             elif mn == "jmp":
                 return ("jmp", self.r[int(a[0][1:])])
             elif mn == "bra.a":
@@ -229,6 +267,58 @@ class PlatformStubs(unittest.TestCase):
         how, target = c.run(self.syms["_tick_entry"])
         self.assertEqual((how, target), ("bra", self.syms["_tick_wrap"]))
         self.assertEqual(c.writes, [])
+
+
+@unittest.skipUnless(Path(OBJDUMP).with_name("rx-elf-gcc").exists(),
+                     "RX toolchain required to test assembled dial hook")
+class NativeAprsDial(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        gcc = Path(OBJDUMP).with_name("rx-elf-gcc")
+        with tempfile.TemporaryDirectory() as tmp:
+            elf = Path(tmp) / "entry.elf"
+            # Link the real hook with fixed placeholders for unused service symbols.
+            functions = ("aprs_tgi3a_entry", "integrated_tick", "integrated_reset",
+                         "integrated_page", "aprs_ui_action", "aprs_menu_page")
+            definitions = [f"-Wl,--defsym,_{name}=0xfffcde00" for name in functions]
+            subprocess.run([str(gcc), "-mbig-endian-data", "-mcpu=rx610", "-nostdlib",
+                            "-DAPRS_NATIVE_DIAL", "-Wl,-Ttext=0xfffcdd00,-e,_aprs_dial_entry",
+                            "-Wl,--defsym,_aprs_dial_owner=0x1ed00", *definitions,
+                            str(REPO / "target/service/entry.S"), "-o", str(elf)],
+                           check=True, capture_output=True)
+            cls.syms, cls.insns, cls.nxt = load(elf)
+
+    def case(self, band, owner, previous, consumed, queued=0, *, change=None):
+        mem = {POOL + i: byte for i, byte in enumerate(MAGIC.to_bytes(4, "big"))}
+        slot = self.syms["_aprs_dial_steps"] + band
+        mem.update({slot: queued & 0xff, 0x1ed00: owner, 0xce9: 3, 0xcfc: 0x40,
+                    0x12005 + band: consumed, 0x12049 + band: (consumed + 1) & 0xff})
+        mem.update(change or {})
+        cpu = Cpu(self.insns, self.nxt, regs={2: 1, 3: 0, 4: band, 7: 99, 9: previous}, mem=mem)
+        outcome = cpu.run(self.syms["_aprs_dial_entry"])
+        return outcome, cpu, slot
+
+    def test_owned_side_accumulates_raw_steps_with_wrap(self):
+        for band, old, new, queued, expected in (
+                (0, 255, 1, 3, 5), (1, 1, 255, 0, -2),
+                (1, 2, 8, 126, 127), (0, 10, 5, -126, -127)):
+            with self.subTest(band=band, old=old, new=new, queued=queued):
+                outcome, cpu, slot = self.case(band, band, old, new, queued)
+                self.assertEqual(outcome, ("rts", None))
+                self.assertEqual(cpu.writes, [(slot, expected & 0xff)])
+
+    def test_stock_fallback_preserves_tune_arguments(self):
+        for owner, change in ((1, None), (2, None), (0, {POOL: 0}), (0, {0x13984: 1}),
+                              (0, {0x139d7: 1}), (0, {0xacfc: 1}), (0, {0xce9: 7}),
+                              (0, {0xcfc: 0})):
+            with self.subTest(owner=owner, change=change):
+                outcome, cpu, _ = self.case(0, owner, 1, 2, change=change)
+                self.assertEqual(outcome, ("jmp", 0xfff3d2f0))
+                self.assertEqual(cpu.r[1:5], [99, 1, 0, 0])
+                self.assertEqual(cpu.writes, [])
+        outcome, cpu, _ = self.case(2, 2, 1, 2)
+        self.assertEqual(outcome, ("jmp", 0xfff3d2f0))
+        self.assertEqual(cpu.writes, [])
 
 
 if __name__ == "__main__":

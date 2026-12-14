@@ -2,6 +2,7 @@
  * per-tone AGC (absorbs the WXALT RC twist, notes/APRS-RX.md §1), a DPLL at
  * 8 samples/bit, NRZI, then an HDLC deframer with CRC-16/X.25. */
 #include "afsk.h"
+#include <stddef.h>
 
 #ifdef AFSK_YTRACE
 int16_t afsk_ytr[AFSK_YTR_N];
@@ -41,6 +42,16 @@ void afsk_init(struct afsk *d)
     d->dc_acc = 512 << 8;
     d->pk[0] = d->pk[1] = 1;
     d->vl[0] = d->vl[1] = 0;
+    d->olen = -1;
+}
+
+/* Reset shared filter and timing state only on a modem change. Keep
+ * counters, output slots and sequence numbers continuous for readers. */
+void afsk_change_modem(struct afsk *d)
+{
+    zero(d, offsetof(struct afsk, st));
+    d->dc_acc = 512 << 8;
+    d->pk[0] = d->pk[1] = 1;
     d->olen = -1;
 }
 
@@ -204,4 +215,41 @@ void afsk_sample(struct afsk *d, int32_t x)
     }
     if (raw != d->last_raw) d->pll -= d->pll >> 2;   /* inertia 0.75 */
     d->last_raw = (uint8_t)raw;
+}
+
+/* Flat discriminator at 4 samples/symbol. The two demodulators are
+ * mutually exclusive. Reuse the LO phase words for the shift register
+ * and timing phase so the published frame ring ABI stays unchanged. */
+void g3ruh_sample(struct afsk *d, int32_t sample)
+{
+    /* Least squares inverse of the three-node AN11 RC model at 38400/s,
+     * 13 samples newest first, four-sample delay. Only the sign is used.
+     * Reuse Bell 202 history while its demodulator is stopped. */
+    static const int16_t eq[] = {-45,59,104,165,-193,-225,57,32,70,39,-68,-3,15};
+    int16_t *h = d->hist;
+    int32_t y = 0;
+    unsigned i, raw;
+    for (i=12; i; --i) {
+        h[i]=h[i-1];
+        y+=eq[i]*h[i];
+    }
+    h[0]=(int16_t)(sample-(d->dc_acc >> 8));
+    raw = y+eq[0]*h[0] >= 0;
+    unsigned phase = d->ph[1];
+    d->dc_acc += ((sample << 8) - d->dc_acc) >> 8;
+    /* A transition marks the beginning of a symbol. Pull halfway to
+     * that boundary, then sample the centre even during long runs. */
+    if (raw != d->last_raw) {
+        phase = phase < 128u ? phase / 2u : (phase + 256u) / 2u;
+        d->last_raw = (uint8_t)raw;
+    }
+    if (phase >= 64u && phase < 128u) {
+        uint32_t history = d->ph[0];
+        unsigned level = (raw ^ (history >> 11) ^ (history >> 16)) & 1u;
+        d->ph[0] = (history << 1) | raw;
+        hdlc_bit(d, level == d->last_nrzi);
+        d->last_nrzi = (uint8_t)level;
+    }
+    d->ph[1] = (phase + 64u) & 255u;
+    d->st.samples++;
 }

@@ -72,7 +72,7 @@ void aprs_settings_step(uint32_t now,unsigned quiescent)
     (void)now;(void)quiescent;
 #endif
 }
-typedef char settings_fit[(sizeof(struct aprs_settings)<=0x3c0u)?1:-1];
+typedef char settings_fit[(sizeof(struct aprs_settings)<=0x140u)?1:-1];
 typedef char settings_after_scratch[(0x1c680u+sizeof(struct aprs_packet)<=APRS_SETTINGS_ADDR)?1:-1];
 
 void aprs_settings_abort(void)

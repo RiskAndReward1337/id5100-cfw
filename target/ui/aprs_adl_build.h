@@ -29,9 +29,9 @@ int adl_panel(const uint8_t *page, uint8_t *record);
  * Auto and Beacon buttons on the right. The buttons sit on the stock Version
  * touch zones that report 1D:0A (top right) and 1D:0C (bottom right). */
 enum { ADL_AUTO_OFF, ADL_AUTO_ON, ADL_AUTO_FAULT };
-enum { ADL_BEACON_READY, ADL_BEACON_SENT, ADL_BEACON_QUEUED, ADL_BEACON_WAIT };
+enum { ADL_BEACON_READY, ADL_BEACON_SENT, ADL_BEACON_QUEUED, ADL_BEACON_WAIT, ADL_BEACON_RX_ONLY };
 struct adl_buttons {
-    uint8_t auto_state, beacon_state;
+    uint8_t auto_state, beacon_state, owner;
     uint8_t focus;                /* 0 none, 1 Auto, 2 Beacon */
     char count[6];                /* next beacon under AUTO while on, e.g. "2:15" */
     char info[2][10];             /* between the buttons */
@@ -63,7 +63,8 @@ struct adl_side {
     uint8_t warn;                 /* due beacon held by band focus or frequency */
     uint8_t station_count;        /* rows filled in stations[] */
     uint16_t heard;               /* distinct stations in Last Heard */
-    uint32_t warn_age_s;
+    char channel_name[17];
+    uint8_t rx_running;
     char status[APRS_VIEW_COLS + 1];  /* Monitor title row */
     char detail[APRS_VIEW_COLS + 1];  /* Monitor GPS / last TX row */
     char warn_text[APRS_VIEW_COLS + 1];

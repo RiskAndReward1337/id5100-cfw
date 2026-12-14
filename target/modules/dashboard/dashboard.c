@@ -12,6 +12,9 @@
 #include "../../service/runner.h"
 #include "../../aprs_gps.h"
 #include "../../modules/aprsrx/afsk.h"
+#ifdef INTEGRATED_BUILD
+#include "../../aprs_channel.h"
+#endif
 #include <stddef.h>
 
 void page(uint8_t *, struct overlay *);
@@ -117,6 +120,9 @@ void aprs_dashboard_input(struct aprs_view_input *out)
     in.last_tx_ms = rd32(BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, last_tx_ms));
     in.next_ms = rd32(RUN_FIELD(next_slot));
     in.tx_frames = rd16(RUN_FIELD(frames)); in.skipped = rd16(RUN_FIELD(skipped));
+#ifdef INTEGRATED_BUILD
+    if (aprs_owner < 2u) in.tx_band = (char)('A' + aprs_owner);
+#endif
     in.gps_valid = (uint8_t)aprs_gps_snapshot(&gps, rd8);
     if (in.gps_valid) locator(in.grid, &gps);
     in.rx_valid = rd32(RXB_ADDR) == RXB_MAGIC;

@@ -71,12 +71,13 @@ Keep this map current; build-specific receipts belong in their topic notes.
 | `1C310..1C35F` | RUN1 timed rev 4, 80 B; pending timestamps and wait reason |
 | `1C360`, `1C380` | Service coordinator, qualified clock state, dead-man ticks at +14 |
 | `1C3A0..1C3C3` | UIV1 36 B; input/ownership and suspension diagnostics |
+| `1C3C8..1C3EF` | APRS session rev 1, side, tune state and origin snapshot (APRS-DIAL) |
 | `1C3F0`, `1C3F4`, `1C3F8` | SVC1 cookie, clock start flag, explicit A/D command |
 | `1C400`, `1C440`, `1C450` | TX state, ignored legacy command, APIX record |
 | `1C480`, `1C500`, `1C600`, `1C680` | Staged metadata, packed NRZI, frame, build scratch |
-| `1C800..1CBBF`, `1CBC0..1CBFF` | Staged settings state, stage-2 FCU context |
+| `1C800..1C93F`, `1C940..1CBBF`, `1CBC0..1CBFF` | Settings, driving history/options, FCU context |
 | `0FD4..10D3` | Display-block tail: APRS draw list (ADL v1), home or panel |
-| `1CC00..1CCFF` | APRS settings editor |
+| `1CC00..1CC9F`, `1CCA0..1CCFF` | APRS editor, passive frequency watch table |
 | `1CD00..1CFFF` | Bounded Last Heard history and detail snapshot |
 | `1B700..1B76F`, `1B800` | RX control, DMA ring of 1024 u16 |
 | `1D000..1E7FF` | NI7O3/NI7O4 RAM module region, 6 KB |
@@ -98,7 +99,7 @@ reserved u16 +54 is wait reason. State revisions must match all readers.
 - Compiled station config `aprs_packet.c`, channel/180000 ms `beacon_run.c`.
   Boots disarmed. Due -> one pending; 500 ms clear + 0..500 ms jitter; every
   inhibition resets clear qualification. Fresh GPS/build after RX stop ACK.
-- Channel from selected stock TX band (`FFF45941`), Hz at `670+20*band`,
+- Confirmed APRS owner must match stock TX band (`FFF45941`), Hz at `670+20*band`,
   144390000 +/-200 Hz. Busy bit7 at BOTH `685` and `6A5` inhibits; other-band
   relaxation is unqualified. Voice/mode/resource gates never bypassed.
 - TX `FFF44506(1)` every pass -> keyed flags `12422/65C` bit7, `11FDD=0` ->
@@ -109,7 +110,7 @@ reserved u16 +54 is wait reason. State revisions must match all readers.
 - Stream deadline independent of ISR progress; faults latch/disarm; explicit
   disarm cancels pending, may finish an active bounded frame. Next interval
   starts after release, not original due time. No catch-up queue.
-- RX AN11 flat discriminator tap, 9600 Hz via CMT2/DMAC3 -> ADI2/DMAC2 -> ring.
+- RX AN11 on A or experimental AN0 on B, 9600 Hz (experimental RX-only profiles 38400 Hz) via CMT2/DMAC3 -> ADI2 or ADI0/DMAC2 -> ring.
   FIR compensates analog ladder attenuation; bounded foreground demodulation.
   Coordinator keeps RX running while pending, pauses/ACKs before TX, resumes
   after release. CRC-good frame ring 8 circular slots; no station timestamps.
@@ -122,7 +123,9 @@ reserved u16 +54 is wait reason. State revisions must match all readers.
   blank slot `E41` can show APRS; never replace an assigned stock action.
   Stock label/action table `FFFA9754` stride12; mode-filter through FFF41EBC.
 - Input stock mapper `FFF3A371` runs first. Claim blank live==latched03:17:00
-  event21 only; defer stock push `FFF5423E(56,0)` to tick. Back/pop stock.
+  event21 or matching home class. Dual-watch APRS toggles on the focused side.
+  Dial hook `FFF3B6E5` claims only its Home steps. A focused tap defers the
+  stock page push `FFF5423E(56,0)` to tick. Back/pop stays stock.
   QUICK live/latched1D:04:00 sends DISPLAYED A/D once; event22 holds consumed.
 - Current shared model uses content rows 0,2,3,4,5; binding alone owns row1
   Back marker and row6 explicit QUICK command. Header/CPU-M guards stay stock.

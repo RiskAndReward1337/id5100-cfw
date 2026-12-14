@@ -8,21 +8,25 @@
 /* EDITOR_STATUS is the main APRS page: Last Heard on the left, Auto and
  * Beacon buttons on the right. EDITOR_DETAILS shows the dashboard counters
  * (from Settings). EDITOR_ACTIONS and EDITOR_HEARD are retired page numbers. */
-enum { EDITOR_STATUS,EDITOR_ACTIONS,EDITOR_SETTINGS,EDITOR_VALUE,EDITOR_HEARD,EDITOR_HEARD_DETAIL,EDITOR_DETAILS };
+enum { EDITOR_STATUS,EDITOR_ACTIONS,EDITOR_SETTINGS,EDITOR_VALUE,EDITOR_HEARD,EDITOR_HEARD_DETAIL,EDITOR_DETAILS,EDITOR_RADAR,EDITOR_CHANNEL,
+    EDITOR_ACTIVITY, EDITOR_WX, EDITOR_NETWORK, EDITOR_NEARBY };
 /* Main page focus order: the two buttons, then heard_count stations. */
 enum { MAIN_AUTO,MAIN_SEND,MAIN_STATIONS };
 #define MAIN_COUNT(s) (MAIN_STATIONS+(unsigned)(s)->heard_count)
 /* Settings rows. */
-enum { FIELD_APPLY=12,FIELD_SAVE,FIELD_CANCEL,FIELD_STATUS,FIELD_COUNT };
+enum { FIELD_LAST_HEARD=11,FIELD_APPLY,FIELD_SAVE,FIELD_CANCEL,FIELD_STATUS,FIELD_RADAR,FIELD_CHANNEL,
+    FIELD_ACTIVITY, FIELD_WX, FIELD_NETWORK, FIELD_NEARBY, FIELD_ORIENTATION, FIELD_COUNT };
 #define EDITOR_LIST_ROWS 5u   /* page rows 2..6 */
 /* Keys; the two buttons are the main page's touch targets. */
 enum { EDITOR_MENU,EDITOR_QUICK,EDITOR_BACK,EDITOR_AUTO_BUTTON,EDITOR_BEACON_BUTTON };
-enum { EDITOR_NONE,EDITOR_SEND,EDITOR_ARM,EDITOR_DISARM,EDITOR_APPLY,EDITOR_SAVE,EDITOR_REVERT };
+enum { EDITOR_NONE,EDITOR_SEND,EDITOR_ARM,EDITOR_DISARM,EDITOR_APPLY,EDITOR_SAVE,EDITOR_REVERT,EDITOR_SET_CHANNEL,EDITOR_ORIENTATION };
 struct aprs_editor {
     uint32_t magic;
     struct aprs_preferences before;
     uint8_t page,selected,field,cursor,last_dial[2],dial_valid,displayed_auto;
     uint8_t heard_count;
+    uint8_t item, items, heading_up;
+    uint8_t zoom, visible, contact, radar_valid, radar_detail, channel, auto_range;
     char text[25],notice[27];
     /* What the Beacon button showed: 'N' send, 'C' cancel a queued beacon,
      * 0 inert (just sent). displayed_auto: 'A' arm, 'D' disarm, 0 inert. */
@@ -42,8 +46,9 @@ struct aprs_heard_entry {
     uint32_t time_ms;
     char call[10];
     char packet[27];
+    uint8_t motion; /* 255 weather, 1..180 course in two-degree bins */
     uint16_t length, packets;
-    uint8_t has_position;
+    uint8_t has_position, repeated;
     struct aprs_coordinate position;
 };
 struct aprs_heard {
@@ -58,6 +63,7 @@ int aprs_heard_add(struct aprs_heard *, const uint8_t *, unsigned, uint32_t);
  * was repeated): returns 1 when the source matches call/ssid. digi[10] gets the
  * last named path entry with the has-been-repeated bit, skipping WIDEn-style
  * aliases, or "" when the path is untraced. */
+unsigned aprs_last_hop(const uint8_t *,unsigned,char out[10]);
 int aprs_heard_own(const uint8_t *frame, unsigned length, const char *call, unsigned ssid, char digi[10]);
 /* Detail page for heard->detail; range in km when km, else miles. */
 void aprs_heard_render(struct aprs_editor *, const struct aprs_heard *, uint32_t,

@@ -151,6 +151,21 @@ class RemoteEntryTests(unittest.TestCase):
             port.request.assert_called_with(f"C{update.ENTRY_AT:08X}", timeout=1)
             configure.assert_called_once_with(port.fd)
 
+    def test_173_remote_entry_uses_short_frames_and_checks_the_head(self):
+        port = Mock(layout={"read": 120, "write": 56})
+        port.request.side_effect = ["pNI7O4", None]
+        utility = Mock()
+        utility.read_bytes.return_value = bytes(276)
+        identity = b"1.73-E001.01-E001.27-0001.14-000"
+        with patch.object(update.dbg, "peek", side_effect=[b"1.73-E00", bytes(4)]), \
+             patch.object(update.dbg, "upload") as upload, \
+             patch.object(update.update_probe, "configure_port"), \
+             patch.object(update.update_probe, "probe", return_value=identity):
+            self.assertEqual(update.enter_listener(port, utility, b"1.80-E00",
+                                                   controller_version=b"1.27-000"), identity)
+            upload.assert_called_once_with(port, bytes(276), update.ENTRY_AT)
+            self.assertEqual(port.layout, {"read": 32, "write": 32})
+
     def test_main_entry_keeps_the_explicitly_selected_head_version(self):
         port = Mock()
         port.request.side_effect = ["pNI7O4", None]

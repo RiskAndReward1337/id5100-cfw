@@ -49,7 +49,11 @@ $(BUILD)/test_aprs_lifecycle: aprs_lifecycle.c test_aprs_lifecycle.c \
 		aprs_lifecycle.h aprs_fixed.h | $(BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) aprs_lifecycle.c test_aprs_lifecycle.c -o $@
 
-host-check: $(BUILD)/test_aprs_lifecycle
+$(BUILD)/test_g3ruh_baseband: g3ruh_baseband.c g3ruh_baseband.h aprs_packet.c aprs_packet.h test_g3ruh_baseband.c | $(BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) g3ruh_baseband.c aprs_packet.c test_g3ruh_baseband.c -o $@
+
+host-check: $(BUILD)/test_aprs_lifecycle $(BUILD)/test_g3ruh_baseband
+	$(BUILD)/test_g3ruh_baseband
 	$(BUILD)/test_aprs_lifecycle
 
 check: $(BUILD)/aprs_fixed.bin $(BUILD)/scheduler_hook.bin host-check

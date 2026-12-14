@@ -30,3 +30,62 @@ _integrated_menu_gate:
     jmp r14
 1:
     bra.a _aprs_menu_page
+
+#ifdef APRS_NATIVE_DIAL
+/* FFF3B6E5 replaces movu.b r7,r1 and the call to FFF3D2F0. At the
+ * call site r4 is the band and r9 is the previous raw dial counter.
+ * The stock routine has already consumed the current counter.
+ * Keep the stock argument registers intact on the fallback path. */
+.global _aprs_dial_entry, _aprs_dial_entry_end, _aprs_dial_steps
+_aprs_dial_entry:
+    mov.l #0x1c000, r14
+    mov.l [r14], r14
+    cmp #0x4e49374f, r14
+    bne 1f
+    cmp #1, r4
+    bgtu 1f
+    mov.l #_aprs_dial_owner, r14
+    movu.b [r14], r14
+    cmp r4, r14
+    bne 1f
+    mov.l #0x13983, r14
+    movu.w [r14], r14
+    cmp #0, r14
+    bne 1f
+    mov.l #0x139d7, r14
+    movu.b [r14], r14
+    cmp #0, r14
+    bne 1f
+    mov.l #0xacfc, r14
+    movu.b [r14], r14
+    cmp #0, r14
+    bne 1f
+    mov.l #0xcfc, r14
+    btst #6, [r14].b
+    beq 1f
+    mov.l #0xce9, r14
+    movu.b [r14], r14
+    sub #1, r14
+    cmp #3, r14
+    bgtu 1f
+    mov.l #0x12005, r14
+    movu.b [r4, r14], r1
+    sub r9, r1
+    mov.b r1, r1
+    mov.l #_aprs_dial_steps, r14
+    mov.b [r4, r14], r2
+    add r2, r1
+    min #127, r1
+    max #-127, r1
+    mov.b r1, [r4, r14]
+    rts
+1:
+    movu.b r7, r1
+    mov.l #0xfff3d2f0, r14
+    jmp r14
+_aprs_dial_entry_end:
+
+.section .bss.aprs_dial_steps, "aw", @nobits
+_aprs_dial_steps:
+    .space 2
+#endif

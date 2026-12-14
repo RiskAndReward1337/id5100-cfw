@@ -291,8 +291,51 @@ static void matrix(void)
     }
 }
 
+/* Independent transmitter model. Sample the same three RC nodes every
+ * 16 Euler steps (38400/s). No live discriminator capture is implied. */
+static int test_g3ruh(void)
+{
+    uint8_t f[128];
+    unsigned trial, recovered=0;
+    for (trial=0;trial<18;++trial) {
+        unsigned n=make_frame(f,(int)trial), level=0, history=0, k, phase=trial%16;
+        double a=0,b=0,c=0, t=0;
+        double rate=1.0+((int)(trial%3)-1)*0.001;
+        if (trial>=16) f[25]^=1; /* bad FCS */
+        nbits=0;
+        frame_bits(f,n,32,5);
+        afsk_init(&D);
+        for (k=0;k<nbits;++k) {
+            unsigned symbol;
+            level ^= !bits[k];
+            symbol = level ^ ((history>>11)&1u) ^ ((history>>16)&1u);
+            history=(history<<1)|symbol;
+            while (t<k+1) {
+                double input=(symbol ^ (trial&1)) ? 160 : -160;
+                double dt=1.0/(9600*64);
+                double i=(input-a)/10000, h=(a-b)/100000, l=(b-c)/1000;
+                a+=dt*(i-h)/10e-9;
+                b+=dt*(h-l)/1e-9;
+                c+=dt*l/4.7e-9;
+                if (++phase==16) {
+                    g3ruh_sample(&D,(int)lrint(512+c));
+                    phase=0;
+                }
+                t+=rate/64;
+            }
+        }
+        afsk_change_modem(&D); /* preserve output across a profile switch */
+        if (trial>=16) {
+            if (D.wr || !D.st.crc_bad) return 1;
+        } else if (D.wr==1 && D.slot[0].len==n-2 && !memcmp(D.slot[0].data,f,n-2)) ++recovered;
+    }
+    printf("G3RUH RC model: %u/16, both invalid frames rejected\n",recovered);
+    return recovered!=16;
+}
+
 int main(void)
 {
+    if (test_g3ruh()) return 1;
     if (getenv("APRSRX_MATRIX")) { matrix(); return 0; }
     if (getenv("APRSRX_SWEEP")) {   /* twist sweep, for tuning */
         int t; struct chan c0;

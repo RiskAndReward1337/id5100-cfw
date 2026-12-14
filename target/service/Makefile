@@ -18,18 +18,21 @@ $(BUILD)/test_legacy: test_legacy.c ../beacon_run.c ../beacon_status.h ../beacon
 	$(CC) $(CFLAGS) $(filter-out -DBEACON_TIMED,$(RUNFLAGS)) test_legacy.c ../aprs_packet.c ../aprs_fixed.c -o $@
 $(BUILD)/test_status: ../modules/test_status_policy.c ../modules/status/status.c ../aprs_packet.c runner.h ../beacon_status.h | $(BUILD)
 	$(CC) $(CFLAGS) -DMODULE_HOST_TEST ../modules/test_status_policy.c ../aprs_packet.c -o $@
-$(BUILD)/test_profile: test_profile.c test_runner.c runner.h service.c service.h ../beacon_run.c ../beacon/test_beacon.c ../rx_target.c ../aprs_gps.c ../aprs_gps.h ../settings/runtime.c ../settings/preferences.c ../settings/runtime.h ../settings/preferences.h | $(BUILD)
+$(BUILD)/test_profile: test_profile.c test_runner.c runner.h service.c service.h ../beacon_run.c ../aprs_channel.h ../beacon/test_beacon.c ../rx_target.c ../aprs_gps.c ../aprs_gps.h ../settings/runtime.c ../settings/preferences.c ../settings/runtime.h ../settings/preferences.h | $(BUILD)
 	$(CC) $(CFLAGS) $(RUNFLAGS) test_profile.c ../aprs_packet.c ../aprs_fixed.c ../aprs_gps.c ../settings/runtime.c ../settings/preferences.c -o $@
+$(BUILD)/test_aprsrx_paths: test_aprsrx_paths.c ../modules/aprsrx/aprsrx.c ../modules/aprsrx/afsk.c ../modules/aprsrx/afsk.h ../aprs_channel.h | $(BUILD)
+	$(CC) $(CFLAGS) test_aprsrx_paths.c ../modules/aprsrx/afsk.c -o $@
 $(BUILD)/test_gps: ../test_aprs_gps.c ../aprs_gps.c ../aprs_gps.h ../aprs_packet.c | $(BUILD)
 	$(CC) $(CFLAGS) ../test_aprs_gps.c ../aprs_gps.c ../aprs_packet.c -o $@
 check: host-check target-check
-host-check: settings-check $(BUILD)/test_service $(BUILD)/test_runner $(BUILD)/test_clock $(BUILD)/test_legacy $(BUILD)/test_status $(BUILD)/test_profile $(BUILD)/test_gps
+host-check: settings-check $(BUILD)/test_service $(BUILD)/test_runner $(BUILD)/test_clock $(BUILD)/test_legacy $(BUILD)/test_status $(BUILD)/test_profile $(BUILD)/test_aprsrx_paths $(BUILD)/test_gps
 	$(BUILD)/test_service
 	$(BUILD)/test_runner
 	$(BUILD)/test_clock
 	$(BUILD)/test_legacy
 	$(BUILD)/test_status
 	$(BUILD)/test_profile
+	$(BUILD)/test_aprsrx_paths
 	$(BUILD)/test_gps
 target-check: | $(BUILD)
 	$(RXCC) -mbig-endian-data -mcpu=rx610 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -std=c99 -DBEACON_BUILD -DBEACON_DYNAMIC -DBEACON_AUTO -DBEACON_TIMED -DAPRS_STATE_ADDRESS=0x1c400u -c ../beacon_run.c -o $(BUILD)/timed_runner.o

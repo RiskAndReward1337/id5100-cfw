@@ -176,3 +176,14 @@ void aprs_geo_range(const struct aprs_coordinate *from, const struct aprs_coordi
     if (bearing < 0) bearing += 360000000;
     *bearing_deg = ((unsigned)(bearing + 500000) / 1000000u) % 360u;
 }
+
+/* North up. Radius in display pixels (0..50). */
+void aprs_geo_offset(unsigned bearing, unsigned radius, int *x, int *y)
+{
+    int32_t s, c;
+    int angle = (int)(bearing % 360u);
+    if (angle > 180) angle -= 360;
+    sine_cosine(angle * 1000000, &s, &c);
+    *x = (s * (int)radius + (1 << 23)) >> 24;
+    *y = (-c * (int)radius + (1 << 23)) >> 24;
+}

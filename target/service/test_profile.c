@@ -4,6 +4,8 @@ void aprs_run_step(void);
 #define main legacy_fixture_tests
 #include "../beacon/test_beacon.c"
 #undef main
+uint8_t aprs_channel;
+uint8_t aprs_owner;
 void aprs_run_step(void) { aprs_run_step_at(0, 1, SERVICE_TX_ALLOWED); }
 #include "service.c"
 static uint32_t now;
@@ -134,11 +136,74 @@ static void manual_test(void)
     assert((r->flags & BEACON_MANUAL) && beacon_run_releases == 1 && !r->frames);
     TX_PATH_STATE = 0; aprs_run_step_at(1014, 1, SERVICE_TX_ALLOWED);
     assert(r->phase == BEACON_PHASE_IDLE && r->next_slot == 2014);
-    /* Applying a different TX band does not relax the selected-band gate. */
+    /* Ownership, rather than a saved band preference, selects the APRS side. */
     reset();counters_clear();measured_fix();aprs_run_step_at(0,1,SERVICE_TX_BLOCKED);
     settings=aprs_settings_state();settings->draft.band=1;assert(aprs_settings_apply(1));
     MMIO8(0x1c3f8)='N';aprs_run_step_at(30000,1,SERVICE_TX_ALLOWED);
-    assert(!r->armed && !beacon_run_requests && r->reserved==WAIT_BAND);
+    assert(!r->armed && !beacon_run_requests && r->reserved==WAIT_CLEAR);
+    aprs_run_step_at(31001,1,SERVICE_TX_ALLOWED);
+    assert(r->phase==BEACON_PHASE_REQUEST && beacon_run_requests==1);
+}
+
+static void band_owner_test(void)
+{
+    volatile struct beacon_status *r = RUN_STATE_HOST;
+    reset(); counters_clear(); measured_fix();
+    aprs_owner = APRS_NONE;
+    MMIO8(0x1c3f8) = 'A'; aprs_run_step_at(1, 1, SERVICE_TX_ALLOWED);
+    MMIO8(0x1c3f8) = 'N'; aprs_run_step_at(2, 1, SERVICE_TX_ALLOWED);
+    assert(!r->armed && !(r->flags & (BEACON_PENDING | BEACON_MANUAL)) && !beacon_run_requests);
+
+    aprs_owner = 1;
+    MMIO8(0x1c3f8) = 'N'; aprs_run_step_at(4, 1, SERVICE_TX_ALLOWED);
+    assert(r->reserved == WAIT_BAND && !beacon_run_requests);
+    beacon_run_host_band = 1;
+    MMIO8(0x122a1u + 0x39u + 12u) = 0x08;
+    aprs_run_step_at(5, 1, SERVICE_TX_ALLOWED);
+    assert(r->reserved == WAIT_FREQUENCY && !beacon_run_requests);
+    MMIO8(0x122a1u + 0x39u + 12u) = 0;
+    aprs_run_step_at(6, 1, SERVICE_TX_ALLOWED);
+    aprs_run_step_at(1007, 1, SERVICE_TX_ALLOWED);
+    assert(r->phase == BEACON_PHASE_REQUEST && beacon_run_requests == 1);
+    become_keyed();
+    MMIO8(0x11fdf) = 2;  /* stock confirms B and the expected keyed frequency */
+    aprs_run_step_at(1008, 1, SERVICE_TX_ALLOWED);
+    assert(r->phase == BEACON_PHASE_ROUTE && beacon_run_routes == 1);
+    become_routed();
+    beacon_run_host_tx_hz += 600000;  /* reject changed TX frequency before modulation */
+    aprs_run_step_at(1009, 1, SERVICE_TX_ALLOWED);
+    assert(r->phase == BEACON_PHASE_RELEASE && beacon_run_releases == 1);
+    assert(!APRS_STATE->active && !r->armed && !(r->flags & BEACON_MANUAL));
+
+    beacon_run_host_tx_hz = RUN_APRS_HZ;
+    reset(); counters_clear(); measured_fix();
+    MMIO8(0x1c3f8) = 'A'; aprs_run_step_at(1, 1, SERVICE_TX_BLOCKED);
+    aprs_run_step_at(1002, 1, SERVICE_TX_ALLOWED);
+    become_keyed();
+    MMIO8(0x11fdf) = 2;
+    aprs_run_step_at(1003, 1, SERVICE_TX_ALLOWED);
+    become_routed();
+    aprs_run_step_at(1004, 1, SERVICE_TX_ALLOWED);
+    assert(r->phase == BEACON_PHASE_STREAM && APRS_STATE->active);
+    assert((APRS_STATE->band & 0x7fu) == 1u);
+    aprs_owner = APRS_NONE;
+    aprs_run_step_at(1005, 1, SERVICE_TX_ALLOWED);
+    assert(!r->armed && r->phase == BEACON_PHASE_RELEASE && !APRS_STATE->active);
+
+    aprs_owner = 1;
+    reset(); counters_clear(); measured_fix();
+    MMIO8(0x1c3f8) = 'N'; aprs_run_step_at(1, 1, SERVICE_TX_BLOCKED);
+    assert(r->flags & BEACON_MANUAL);
+    aprs_owner = APRS_NONE; aprs_run_step_at(2, 1, SERVICE_TX_ALLOWED);
+    assert(!(r->flags & (BEACON_MANUAL | BEACON_PENDING)) && !beacon_run_requests);
+
+    aprs_owner = 1;
+    MMIO8(0x1c3f8) = 'A'; aprs_run_step_at(1, 1, SERVICE_TX_BLOCKED);
+    assert(r->armed && r->flags & BEACON_PENDING);
+    aprs_owner = APRS_NONE; aprs_run_step_at(2000, 1, SERVICE_TX_ALLOWED);
+    assert(!r->armed && !(r->flags & (BEACON_READY | BEACON_PENDING)) && !beacon_run_requests);
+    aprs_owner = 0;
+    beacon_run_host_band = 0;
 }
 /* Fault paths of the shipped (integrated, timed) runner. Each case drives the
  * runner into a phase, injects one failure and checks that TX is released,
@@ -414,7 +479,13 @@ int main(void)
         aprs_run_step_at(7001, 1, SERVICE_TX_ALLOWED);
         assert(r->reserved == WAIT_FREQUENCY && !beacon_run_requests);
         beacon_run_host_hz = RUN_APRS_HZ;
+        for (aprs_channel=1; aprs_channel<3u; ++aprs_channel) {
+            aprs_run_step_at(7002,1,SERVICE_TX_ALLOWED);
+            assert(!r->armed && !beacon_run_requests && !(r->flags & (BEACON_PENDING | BEACON_CLEAR)));
+        }
+        aprs_channel=APRS_NA;
         MMIO8(0x1400c) = 1;
+        MMIO8(0x1c3f8) = 'A';
         aprs_run_step_at(7002, 1, SERVICE_TX_ALLOWED);
         assert(r->reserved == WAIT_VOICE);
         MMIO8(0x1400c) = 0;
@@ -453,6 +524,7 @@ int main(void)
     aprs_run_step_at(2000, 1, SERVICE_TX_ALLOWED);
     assert(!r->armed && !(r->flags & BEACON_PENDING) && !beacon_run_requests);
     manual_test();
+    band_owner_test();
     voice_priority_test();
     handoff_test();
     fault_path_tests();

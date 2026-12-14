@@ -33,6 +33,7 @@
 #endif
 #ifdef INTEGRATED_BUILD
 #include "aprs_gps.h"
+#include "aprs_channel.h"
 #include "settings/runtime.h"
 #endif
 
@@ -85,8 +86,12 @@ static void wr8(uint32_t a, uint8_t v) { beacon_test_ram[a] = v; }
 #define RUN_PACKET ((struct aprs_packet *)(beacon_test_ram + RUN_SCRATCH))
 #define APRS_STATE_ ((volatile struct aprs_state *)(beacon_test_ram + BEACON_RUN_STATE_ADDR))
 unsigned beacon_run_requests, beacon_run_routes, beacon_run_cleanups, beacon_run_releases;
-static uint8_t band(void) { return 0; }   /* host: no stock band selector */
+static uint8_t beacon_run_host_band;
+static uint8_t band(void) { return beacon_run_host_band; }
 unsigned beacon_run_host_hz = RUN_APRS_HZ, beacon_run_host_busy;
+#ifdef INTEGRATED_BUILD
+static uint32_t beacon_run_host_tx_hz = RUN_APRS_HZ;
+#endif
 static uint32_t operating_hz(void) { return beacon_run_host_hz; }
 static int channel_busy(void) { return beacon_run_host_busy ? 1 : 0; }
 static void request(uint8_t v) { if (v) ++beacon_run_requests; else ++beacon_run_releases; }
@@ -122,7 +127,7 @@ static uint32_t operating_hz(void)
 {
     uint8_t b = band();
     uint32_t hz;
-    if (b >= 4u) return 0;
+    if (b >= 2u) return 0;
     hz = rd32(0x670u + 0x20u * b);
     return (hz >= 100000000ul && hz <= 200000000ul) ? hz : 0;
 }
@@ -264,6 +269,35 @@ static int publish_measured(void)
     return 1;
 }
 #ifdef INTEGRATED_BUILD
+/* Never claim the stock TX selector. Match the requested side at key-up and
+ * the actual TX side/frequency before the audio route opens. FFF45354 derives
+ * AB0 from the selected working record and its duplex offset. */
+static uint8_t request_owner;
+
+static int tx_owner_valid(void)
+{
+    return aprs_owner < 2u && aprs_tx_allowed(aprs_channel);
+}
+
+static int tx_channel_valid(uint32_t rx_hz)
+{
+    uint32_t work = 0x122a1u + 0x39u * aprs_owner;
+    return tx_owner_valid() && aprs_tuned(aprs_channel, rx_hz) &&
+        !rd8(work + 9u) && !(rd8(work + 8u) & 0x0fu) &&
+        !(rd8(work + 12u) & 0x0cu) && !(rd8(0x1397fu + aprs_owner) & 0x40u);
+}
+
+static int keyed_on_owner(void)
+{
+#ifdef BEACON_HOST_TEST
+    uint32_t hz = beacon_run_host_tx_hz;
+#else
+    uint32_t hz = rd32(0xab0u);
+#endif
+    return aprs_owner == request_owner && tx_owner_valid() &&
+        ((rd8(0x11fdfu) >> 1) & 1u) == request_owner && aprs_tuned(aprs_channel, hz);
+}
+
 /* One pending opportunity; RX remains available until READY asks the coordinator
  * for ownership. A new carrier invalidates the entire clear qualification. */
 static int pending_ready(uint32_t now)
@@ -280,9 +314,9 @@ static int pending_ready(uint32_t now)
         t->pending_since_ms = now;
     }
     hz = operating_hz();
-    if (band()!=aprs_pref_band(aprs_settings_active()))
+    if (!tx_owner_valid() || aprs_owner != request_owner || band() != aprs_owner)
         reason = WAIT_BAND;
-    else if (!hz || (hz > RUN_APRS_HZ ? hz - RUN_APRS_HZ : RUN_APRS_HZ - hz) > RUN_FREQ_TOL_HZ)
+    else if (!tx_channel_valid(hz))
         reason = WAIT_FREQUENCY;
     else if (!idle_ok() || !aprs_settings_tx_ok()) reason = WAIT_VOICE;
     else if (channel_busy()) reason = WAIT_CHANNEL;
@@ -336,6 +370,10 @@ static void fault_retry(uint32_t pass)
 {
     volatile struct beacon_status *r = RUN;
     if (!retry_armed || r->fault != BEACON_FAULT_KEY) return;
+    if (!tx_owner_valid() || request_owner != aprs_owner) {
+        retry_armed = 0;
+        return;
+    }
     if ((uint32_t)(pass - retry_since) < RUN_RETRY_COOLDOWN || !tx_path_idle() ||
         !aprs_settings_tx_ok()) return;
     if (!retry_count || (uint32_t)(pass - retry_window) >= RUN_RETRY_WINDOW) {
@@ -401,14 +439,22 @@ static void key_watch(uint32_t pass)
     if ((cmd == 'A' || cmd == 'D') && r->phase == BEACON_PHASE_FAULT && tx_path_idle())
         clear_fault(pass);
     if (cmd == 'D') retry_armed = 0;
-    if (cmd == 'A' && r->phase != BEACON_PHASE_FAULT && aprs_settings_tx_ok()) {
+    if (!tx_owner_valid() || request_owner != aprs_owner) {
+        retry_armed = 0;
+        r->armed = 0;
+        r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
+        r->reserved = WAIT_NONE;
+    }
+    if (cmd == 'A' && r->phase == BEACON_PHASE_IDLE && tx_owner_valid() && aprs_settings_tx_ok()) {
+        request_owner = aprs_owner;
         r->armed = pass ? pass : 1u; r->next_slot = pass;
     } else if (cmd == 'D') {
         r->armed = 0;
         r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL);
         r->reserved=WAIT_NONE;
-    } else if (cmd == 'N' && r->phase==BEACON_PHASE_IDLE && aprs_settings_tx_ok() &&
+    } else if (cmd == 'N' && r->phase==BEACON_PHASE_IDLE && tx_owner_valid() && aprs_settings_tx_ok() &&
                (!r->frames || (uint32_t)(pass-((volatile struct beacon_status_timed *)r)->last_tx_ms)>=30000u)) {
+        request_owner = aprs_owner;
         r->flags |= BEACON_MANUAL;
         r->next_slot=pass;
     }
@@ -476,6 +522,7 @@ void aprs_run_step(void)
         r->reserved = 0;
 #ifdef INTEGRATED_BUILD
         run_now = retry_since = retry_window = 0; retry_armed = retry_count = 0;
+        request_owner = APRS_NONE;
 #endif
         r->rev = RUN_REV;
 #ifdef BEACON_TIMED
@@ -537,10 +584,20 @@ void aprs_run_step(void)
 #endif
 
 #ifdef INTEGRATED_BUILD
-    if (r->phase >= BEACON_PHASE_REQUEST && r->phase <= BEACON_PHASE_STREAM &&
-        voice_ptt()) {
-        interrupt_beacon(pass, 1);
-        return;
+    if (r->phase >= BEACON_PHASE_REQUEST && r->phase <= BEACON_PHASE_STREAM) {
+        int voice = voice_ptt();
+        if (voice) {
+            interrupt_beacon(pass, 1);
+            return;
+        }
+        if (!tx_owner_valid() || aprs_owner != request_owner ||
+            (keyed() ? !keyed_on_owner() : band() != request_owner)) {
+            interrupt_beacon(pass, 0);
+            r->armed = 0;
+            r->flags &= (uint16_t)~BEACON_MANUAL;
+            r->reserved = WAIT_BAND;
+            return;
+        }
     }
 #endif
 
@@ -557,8 +614,8 @@ void aprs_run_step(void)
         }
         {
         uint32_t hz = operating_hz();
-        if (!idle_ok() || !aprs_settings_tx_ok() || band()!=aprs_pref_band(aprs_settings_active()) || channel_busy() || !hz ||
-            (hz > RUN_APRS_HZ ? hz - RUN_APRS_HZ : RUN_APRS_HZ - hz) > RUN_FREQ_TOL_HZ) {
+        if (!tx_channel_valid(hz) || band() != aprs_owner ||
+            !idle_ok() || !aprs_settings_tx_ok() || channel_busy()) {
             SLOT->magic = 0;
             r->flags &= (uint16_t)~(BEACON_CLEAR | BEACON_READY);
             return;
@@ -622,7 +679,7 @@ void aprs_run_step(void)
                 interrupt_beacon(pass, 0);
                 return;
             }
-            if (!aprs_dynamic_begin_fresh(band())) {
+            if (!aprs_dynamic_begin_fresh(request_owner)) {
 #else
             if (!aprs_dynamic_begin(band())) {
 #endif

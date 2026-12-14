@@ -1,5 +1,6 @@
 /* MAIN-only UI binding. Stock remains the driver for keys and navigation. */
 #include "aprs_target.h"
+#include "../aprs_channel.h"
 #include "../platform/module_ui.h"
 #include "../service/runner.h"
 #include "../settings/runtime.h"
@@ -11,6 +12,7 @@
 #include "aprs_view.h"
 #include "aprs_adl_build.h"
 #include <stddef.h>
+uint8_t aprs_channel, aprs_owner, aprs_dial_owner;
 void aprs_home_badge(char band);
 void aprs_dashboard_input(struct aprs_view_input *);
 #ifdef APRS_UI_HOST_TEST
@@ -79,13 +81,16 @@ static const uint8_t aprs_panel_kinds[] = {
     [EDITOR_STATUS] = PANEL_LIST, [EDITOR_ACTIONS] = PANEL_LIST,
     [EDITOR_SETTINGS] = PANEL_LIST, [EDITOR_VALUE] = PANEL_EDITOR,
     [EDITOR_HEARD] = PANEL_LIST, [EDITOR_HEARD_DETAIL] = PANEL_DETAIL,
-    [EDITOR_DETAILS] = PANEL_DETAIL
+    [EDITOR_DETAILS] = PANEL_DETAIL, [EDITOR_RADAR] = PANEL_DETAIL, [EDITOR_CHANNEL] = PANEL_DETAIL,
+    [EDITOR_ACTIVITY] = PANEL_DETAIL,
+    [EDITOR_WX] = PANEL_DETAIL, [EDITOR_NETWORK] = PANEL_DETAIL,
+    [EDITOR_NEARBY] = PANEL_DETAIL
 };
-static const uint8_t aprs_panel_actions[] = {
+static const uint8_t aprs_panel_actions[sizeof aprs_panel_kinds] = {
     [EDITOR_STATUS] = PANEL_NO_ACTION, [EDITOR_ACTIONS] = PANEL_SELECT,
     [EDITOR_SETTINGS] = PANEL_SELECT, [EDITOR_VALUE] = PANEL_APPLY,
     [EDITOR_HEARD] = PANEL_SELECT, [EDITOR_HEARD_DETAIL] = PANEL_NO_ACTION,
-    [EDITOR_DETAILS] = PANEL_NO_ACTION
+    [EDITOR_DETAILS] = PANEL_NO_ACTION, [EDITOR_RADAR] = PANEL_NO_ACTION, [EDITOR_CHANNEL] = PANEL_NO_ACTION
 };
 
 static int head_has_confirm(void)
@@ -121,6 +126,35 @@ static struct {
 static int side_home(void);
 static int side_touch(unsigned side, unsigned code);
 static unsigned monitor_model(struct aprs_view_input *, struct aprs_view_station *, unsigned, unsigned, struct aprs_view *);
+#include "radio_data.h"
+#include "channel_tune.h"
+
+/* Uses the tail of the UI slot. The first eight bytes are also read by
+ * combined.py. A stock page push and a radio mode have separate lifetimes. */
+struct channel_session {
+    uint8_t rev, active, band, wanted, pending, restoring, confirmed, profile_flags;
+    struct channel_origin origin;
+    uint32_t requested, since, prompt_until;
+    uint8_t move, legacy, prompt, failed;
+};
+_Static_assert(sizeof(struct aprs_ui_state) <= 0x28 && sizeof(struct channel_session) <= 0x28,
+               "native APRS state overflows UI slot");
+#ifdef APRS_UI_HOST_TEST
+#define tune (*(struct channel_session *)(void *)(aprs_ui_test_ram+0x1c3c8u))
+#else
+#define tune (*(struct channel_session *)0x1c3c8u)
+#endif
+static unsigned focus(void) { return (rd8(0x1397bu) >> 6) & 1u; }
+static void channel_reset(void)
+{
+    aprs_owner = aprs_dial_owner = APRS_NONE;
+    aprs_dial_discard();
+    wipe(&tune,sizeof tune);
+    tune.rev=1;
+    tune.confirmed=APRS_NONE;
+    side_state.shown=0;
+}
+
 static void init(void)
 {
     if (STATE->magic != APRS_UI_MAGIC) {
@@ -132,6 +166,10 @@ static void init(void)
         for (i = 0; i < sizeof *STATE; ++i) p[i] = 0;
         HEARD->count = 0;
         HEARD->read_index = 0;
+        wipe(DRIVE,sizeof *DRIVE);
+        wipe(WATCH,sizeof *WATCH);
+        wipe(&traffic,sizeof traffic);
+        channel_reset();
         STATE->magic = APRS_UI_MAGIC;
         aprs_editor_init(EDITOR);
     }
@@ -200,11 +238,197 @@ static unsigned quiescent(void)
         !(rd16(BEACON_STATUS_ADDR+offsetof(struct beacon_status,flags))&BEACON_MANUAL) &&
         !(rd8(0x12422u)&0x80u) && !rd8(0x11fddu);
 }
+static void channel_commit(unsigned channel, uint32_t now)
+{
+    if (channel == aprs_channel) return;
+    aprs_channel = (uint8_t)channel;
+    HEARD->count = EDITOR->heard_count = 0;
+    HEARD->read_index = rd32(0x1b728u);
+    wipe(&traffic,sizeof traffic);
+    wipe(&DRIVE->rx,sizeof DRIVE->rx);
+    traffic.minute=now;
+    side_state.event_until=now;
+    side_state.shown=0;
+    EDITOR->radar_valid=0;
+}
+
+static int tune_idle(void)
+{
+    return service_ready() && quiescent() && !aprs_settings_busy() &&
+        !rd8(0x1c3f8u) && !rd8(0x11d3bu) && !(rd8(0x675u)&128u) &&
+        !(rd8(0x695u)&128u) &&
+        !(rd16(BEACON_STATUS_ADDR+offsetof(struct beacon_status,flags))&BEACON_PENDING);
+}
+
+static void silence_channel(void)
+{
+    aprs_owner=tune.confirmed=APRS_NONE;
+    side_state.shown=0;
+}
+static int channel_ready(void)
+{
+    return tune.active && aprs_owner==tune.band && !tune.pending && !tune.restoring &&
+           channel_matches(tune.band,tune.requested,&tune.origin) &&
+           channel_confirmed(tune.band,tune.requested);
+}
+static int tx_channel(void)
+{
+    return channel_ready() && aprs_tx_allowed(aprs_channel);
+}
+static int can_tune(void)
+{
+    return tune_idle() && !rd8(0x1b705u); /* coordinator has stopped the decoder */
+}
+static void begin_channel(unsigned b, unsigned legacy, uint32_t now)
+{
+    uint32_t hz=rd32(channel_work(b));
+    if (!can_tune() || !hz || !fm_ready(b) || !channel_confirmed(b,hz)) {
+        tune.band=b;
+        aprs_editor_notice(EDITOR,"Need idle FM VFO or MR");
+        tune.failed=1;
+        tune.prompt_until=now+3000u;
+        return;
+    }
+    channel_reset();
+    channel_snapshot(b,&tune.origin);
+    tune.band=b;
+    tune.legacy=legacy;
+    tune.active=1;
+    /* APRS has its own channel memory, even when the old MR happens
+     * to be on one of the APRS frequencies. */
+    tune.wanted=aprs_channel;
+    EDITOR->notice[0]=0;
+    tune.requested=aprs_frequency(tune.wanted);
+    tune.since=now;
+    tune.pending=1;
+    if (!legacy) aprs_dial_owner=b;
+    request_fm(b,tune.requested);
+}
+static void exit_channel(unsigned move)
+{
+    silence_channel();
+    aprs_dial_owner=APRS_NONE;
+    tune.move=move;
+    tune.prompt=0;
+    tune.restoring=1;
+}
+#ifdef APRS_NATIVE_DIAL
+static void toggle_channel(unsigned band, uint32_t now)
+{
+    if (!tune.active) begin_channel(band,0,now);
+    else if (!tune.restoring) {
+        if (band==tune.band) exit_channel(0);
+        else if (tune.prompt && (int32_t)(tune.prompt_until-now)>0) exit_channel(band+1);
+        else {
+            tune.prompt=1;
+            tune.prompt_until=now+4000u;
+            side_state.shown=0;
+        }
+    }
+}
+#endif
+static void select_channel(unsigned channel, uint32_t now)
+{
+    if (channel>=APRS_CHANNELS || !tune.active || tune.restoring) {
+        aprs_editor_notice(EDITOR,"Press APRS on Home");
+        return;
+    }
+    if (channel==tune.wanted) return;
+    tune.wanted=channel;
+    tune.prompt=0;
+    silence_channel();
+    if (!tune.pending) tune.since=now;
+}
+static void dial_channel(int delta, uint32_t now)
+{
+    int count=APRS_CHANNELS;
+    select_channel(((tune.wanted+delta)%count+count)%count,now);
+}
+static void channel_tick(uint32_t now)
+{
+    unsigned b=tune.band;
+    int steps;
+    if (!tune.active) return;
+    if (tune.prompt && (int32_t)(tune.prompt_until-now)<=0) tune.prompt=0;
+    if (tune.legacy && !STATE->owned && !tune.restoring) exit_channel(0);
+    /* Back pops the screen before the Home display block is current.
+     * CFC belongs to the painter. Keep using it for drawing and dial
+     * claims, never as an exit request. The radio owns dual-watch state. */
+    if (!tune.legacy && !tune.restoring && !(rd8(0x1397bu)&0x80u)) exit_channel(0);
+    if (tune.restoring==2) {
+        unsigned move=tune.move;
+        if (!channel_origin_matches(b,&tune.origin) || now-tune.since>=1500u) {
+            channel_reset();
+            tune.band=b;
+            tune.failed=2;
+            tune.prompt_until=now+3000u;
+            aprs_editor_notice(EDITOR,"Check FM restore");
+        } else if (channel_confirmed(b,tune.origin.hz)) {
+            channel_reset();
+            if (move && side_home() && focus()==move-1) begin_channel(move-1,0,now);
+        }
+        return;
+    }
+    if (!channel_matches(b,tune.requested,&tune.origin)) {
+        /* A stock memory, mode or frequency change wins. Never restore over it. */
+        channel_reset();
+        return;
+    }
+    steps=aprs_dial_take(b);
+    if (steps && !tune.restoring) dial_channel(steps,now);
+    if (!channel_confirmed(b,tune.requested)) {
+        if (!tune.pending) {
+            silence_channel();
+            tune.pending=1;
+            tune.since=now;
+        }
+        if (!tune.restoring && now-tune.since<1500u) return;
+        if (!tune.restoring) {
+            aprs_editor_notice(EDITOR,"APRS tune timeout");
+            exit_channel(0);
+        }
+    }
+    tune.pending=0;
+    if (tune.restoring || tune.requested!=aprs_frequency(tune.wanted)) {
+        silence_channel();
+        if (!can_tune() || !fm_ready(b)) {
+            if (now-tune.since>=1500u) tune.failed=1;
+            return;
+        }
+        tune.failed=0;
+        tune.since=now;
+        tune.pending=1;
+        if (tune.restoring) {
+            tune.restoring=2;
+            restore_fm(b,&tune.origin);
+        } else {
+            tune.requested=aprs_frequency(tune.wanted);
+            request_fm(b,tune.requested);
+        }
+        return;
+    }
+    if (aprs_owner!=b) {
+        channel_commit(tune.wanted,now);
+        tune.profile_flags=aprs_fast(aprs_channel) | (aprs_tx_allowed(aprs_channel)<<1);
+        aprs_owner=tune.confirmed=b;
+        side_state.shown=0;
+    }
+}
+
 static void editor_action(unsigned action)
 {
     struct aprs_settings *settings=aprs_settings_state();
     uint32_t now=rd32(BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,now_ms));
     uint32_t last=rd32(BEACON_STATUS_ADDR+offsetof(struct beacon_status_timed,last_tx_ms));
+    if (action == EDITOR_ORIENTATION) { DRIVE->heading_up ^= 1; return; }
+    if (action == EDITOR_SET_CHANNEL) {
+        select_channel(EDITOR->channel,now);
+        return;
+    }
+    if (!tx_channel() && (action==EDITOR_SEND || action==EDITOR_ARM)) {
+        aprs_editor_notice(EDITOR,"RX only: change channel");
+        return;
+    }
     if(action==EDITOR_SEND) {
         if(aprs_settings_busy()) aprs_editor_notice(EDITOR,"Saving: wait");
         else if(rd8(BEACON_STATUS_ADDR+offsetof(struct beacon_status,phase))!=BEACON_PHASE_IDLE)
@@ -278,6 +502,36 @@ static unsigned module_key(unsigned code)
 }
 #endif
 
+static void switch_group(void)
+{
+    DRIVE->group=(DRIVE->group+1u)%3u;
+    for (unsigned i=0;i<5;++i) {
+        struct watch_slot *s=&WATCH->slot[i];
+        wipe(s,sizeof *s);
+        s->hz=DRIVE->favorite[DRIVE->group][i];
+        s->pinned=s->hz!=0;
+    }
+}
+
+static void radio_key(unsigned touch)
+{
+    if (EDITOR->page==EDITOR_ACTIVITY) {
+        struct watch_slot *s=&WATCH->slot[EDITOR->item%5];
+        if (touch) { switch_group(); return; }
+        if (s->hz) {
+            s->pinned^=1;
+            DRIVE->favorite[DRIVE->group][EDITOR->item%5]=s->pinned?s->hz:0;
+        }
+    } else if (EDITOR->page==EDITOR_WX) {
+        DRIVE->graph=(DRIVE->graph+1u)%3u;
+    } else if (EDITOR->page==EDITOR_NETWORK) {
+        DRIVE->network^=1;
+    } else if (EDITOR->page==EDITOR_NEARBY) {
+        DRIVE->near_filter=(DRIVE->near_filter+1u)%5u;
+        EDITOR->item=0;
+    }
+}
+
 uint32_t aprs_ui_action(uint32_t event)
 {
     /* The stock mapper resolves F4 through the current mode-filtered slot
@@ -290,7 +544,7 @@ uint32_t aprs_ui_action(uint32_t event)
     unsigned arrow;
     init();
     arrow = (code == 6u || code == 7u) &&
-        EDITOR->page <= EDITOR_HEARD;
+        (EDITOR->page <= EDITOR_HEARD || EDITOR->page == EDITOR_CHANNEL || EDITOR->page >= EDITOR_RADAR);
     ctx.home_entry_allowed = (uint8_t)(live_match && !action && (cls == 3 || (cls >= 1 && cls <= 4 && rd8(0xce9u) == cls)) && code == 0x17 && !detail && home_entry());
     ctx.details_visible = (uint8_t)details_visible();
     ctx.service_ready = (uint8_t)service_ready();
@@ -298,7 +552,7 @@ uint32_t aprs_ui_action(uint32_t event)
      * While the side asks for band focus ("Select B to send") the tap stays
      * stock, so the same gesture selects the band. Top chips and soft keys
      * always stay stock. */
-    if ((event == 0x21u || event == 0x22u) && side_state.shown && !side_state.warn && !STATE->owned &&
+    if ((event == 0x21u || event == 0x22u) && side_state.shown && !side_state.warn && side_state.side==focus() && !STATE->owned &&
         live_match && cls >= 1 && cls <= 4 && cls == rd8(0xce9u) && !detail &&
         side_touch(side_state.side, code) && side_home() && !rd8(0xacfcu) && head_has_adl()) {
         if (event == 0x21u && !STATE->controls.pressed) {
@@ -310,6 +564,15 @@ uint32_t aprs_ui_action(uint32_t event)
         return 0;
     }
     if (event == 0x21u && ctx.home_entry_allowed) {
+#ifdef APRS_NATIVE_DIAL
+        if (side_home() && head_has_adl() && ctx.service_ready) {
+            if (!STATE->controls.pressed && !STATE->pending_open) {
+                STATE->controls.pressed=1;
+                STATE->pending_open=3u+focus();
+            }
+            return action;
+        }
+#endif
         out = aprs_controls_step(&STATE->controls, UI_OPEN, &ctx);
         if (out.navigation == UI_SHOW) STATE->pending_open = 1;
         return action; /* stock's blank action is already zero */
@@ -347,11 +610,15 @@ uint32_t aprs_ui_action(uint32_t event)
     /* The main page's buttons sit on the stock Version touch zones 1D:0A
      * (Auto, top right) and 1D:0C (Beacon, bottom right). They exist only
      * where a 1.26+ head draws them. */
+    unsigned radar_touch=EDITOR->page==EDITOR_RADAR && head_has_adl() &&
+        (code==0x0au || code==PANEL_CONFIRM_KEY);
+    unsigned alternate_touch=EDITOR->page==EDITOR_ACTIVITY
+        && head_has_adl() && code==0x0au;
     unsigned touch = EDITOR->page == EDITOR_STATUS && head_has_adl() &&
         (code == 0x0au || code == PANEL_CONFIRM_KEY) ? code : 0u;
     if(STATE->owned && !STATE->suspended && our_page() && rd8(0xce9u)==0x1du &&
        live_match && cls==0x1du && !detail &&
-       (arrow || touch || code==4u ||
+       (arrow || touch || radar_touch || alternate_touch || code==4u ||
         /* Opened from MENU, Settings is a stock menu screen: MENU and BACK
          * stay stock (leave / up a level). */
         (!(MENU_FROM_TOP(STATE) && EDITOR->page==EDITOR_SETTINGS) &&
@@ -362,14 +629,27 @@ uint32_t aprs_ui_action(uint32_t event)
             if(!aprs_settings_busy()) {
                 struct aprs_settings *settings=aprs_settings_state();
                 unsigned action;
+                if (alternate_touch) { radio_key(code); return 0; }
+                if (radar_touch) {
+                    if (code==0x0a) {
+                        aprs_editor_dial(EDITOR,1,1,&settings->draft);
+                        return 0;
+                    }
+                    code=4;
+                }
                 if(arrow){
                     int delta = code == 6u ? -1 : 1;
                     if(EDITOR->page==EDITOR_VALUE)delta=-delta;
                     aprs_editor_dial(EDITOR,1,delta,&settings->draft);
                     return 0;
                 }
+                if (EDITOR->page>=EDITOR_ACTIVITY && (touch || code==4)) {
+                    radio_key(touch);
+                    return 0;
+                }
                 unsigned from_main=EDITOR->page==EDITOR_STATUS;
                 if(from_main) settings->draft=settings->active;
+                if (EDITOR->page == EDITOR_SETTINGS) EDITOR->channel = aprs_channel;
                 action=aprs_editor_key(EDITOR,touch==0x0au?EDITOR_AUTO_BUTTON:touch?EDITOR_BEACON_BUTTON:
                     code==1?EDITOR_MENU:code==8?EDITOR_BACK:EDITOR_QUICK,&settings->draft);
                 if(from_main && EDITOR->page==EDITOR_HEARD_DETAIL) {
@@ -424,12 +704,18 @@ static void heard_tick(void)
                 uint32_t now=heard_now();
                 if(aprs_heard_own(frame,size,own->source.call,own->source.ssid,digi)){
                     for(i=0;i<APRS_VIEW_CALL;++i)side_state.heard_by[i]=digi[i];
+                    ++traffic.own;
+                    for (i=0;i<10;++i) traffic.echo[i]=digi[i];
                     side_state.heard_at=now;
                     side_state.event=ADL_EVENT_HEARD;
                     side_state.event_until=now+SIDE_EVENT_MS+500u;
-                }else if(aprs_heard_add(HEARD,frame,size,now)==1 && side_state.event!=ADL_EVENT_HEARD){
-                    side_state.event=ADL_EVENT_STATION;
-                    side_state.event_until=now+SIDE_EVENT_MS;
+                } else {
+                    int added=aprs_heard_add(HEARD,frame,size,now);
+                    if (added) radio_packet(frame,size,&HEARD->entries[0]);
+                    if (added==1 && side_state.event!=ADL_EVENT_HEARD) {
+                        side_state.event=ADL_EVENT_STATION;
+                        side_state.event_until=now+SIDE_EVENT_MS;
+                    }
                 }
             }
         }
@@ -439,7 +725,7 @@ static void heard_tick(void)
     EDITOR->heard_count=(uint8_t)HEARD->count;
 }
 
-/* Dual-watch home with the configured APRS band on 144.390 MHz. Only here is
+/* Dual-watch home with the selected APRS profile tuned. Only here is
  * the draw-list region ours to write (stock home never reads it). */
 static int side_home(void)
 {
@@ -452,7 +738,7 @@ static int side_home(void)
 static int side_tuned(unsigned band)
 {
     uint32_t hz = rd32(0x670u + 0x20u * band);
-    return hz >= 144389800u && hz <= 144390200u;
+    return aprs_tuned(aprs_channel,hz);
 }
 static void side_dirty(void)
 {
@@ -474,7 +760,7 @@ static void side_tick(void)
     static struct adl_side model;
     struct aprs_view_input in;
     struct aprs_view view;
-    unsigned band = aprs_pref_band(aprs_settings_active()), i, crc, previous;
+    unsigned band = tune.band, i, crc, previous;
     uint32_t now = heard_now();
     if (!side_home()) {
         /* The patched stock rebuild no longer clears block +0x340, so a home
@@ -484,7 +770,8 @@ static void side_tick(void)
         side_state.shown = 0;
         return;
     }
-    if (!service_ready() || !side_tuned(band) || !head_has_adl()) {
+    unsigned failed=!tune.active && tune.failed && (int32_t)(tune.prompt_until-now)>0;
+    if (!service_ready() || (!tune.active && !failed) || tune.legacy || !head_has_adl()) {
         side_clear();
         return;
     }
@@ -497,6 +784,27 @@ static void side_tick(void)
     for (i = 0; i < APRS_VIEW_COLS; ++i) {
         model.status[i] = view.rows[0][i];
         model.detail[i] = view.rows[1][i];
+    }
+    if (!in.rx_fault && !in.pending && (view.state==VIEW_OFF || view.state==VIEW_ARMED)) {
+        const char *label=aprs_profiles[tune.wanted].name;
+        const char *suffix=!aprs_tx_allowed(tune.wanted) ? "RX ONLY" :
+            in.armed ? "AUTO ON" : "AUTO OFF";
+        unsigned k=0;
+        aprs_title(model.status,tune.wanted);
+        if (!model.station_count) {
+            while (*label) model.channel_name[k++]=*label++;
+            model.channel_name[k]=0;
+            model.rx_running=in.rx_valid && in.rx_state==1;
+            const char *hint=band==focus() ? "Tap for controls  " : "Tap to focus  ";
+            k=0;
+            while (*hint) model.detail[k++]=*hint++;
+        } else {
+            while (*label) model.detail[k++]=*label++;
+            model.detail[k++]=' ';
+            model.detail[k++]=' ';
+        }
+        while (*suffix && k<APRS_VIEW_COLS) model.detail[k++]=*suffix++;
+        model.detail[k]=0;
     }
     if ((int32_t)(now - side_state.event_until) < 0) {
         model.event = side_state.event;
@@ -520,6 +828,20 @@ static void side_tick(void)
         while (i && at < APRS_VIEW_COLS - 1u) model.warn_text[at++] = digits[--i];
         model.warn_text[at++] = (char)unit;
         model.warn_text[at] = 0;
+    }
+    if (failed) {
+        model.station_count=model.heard=model.rx_running=0;
+        model.detail[0]=model.channel_name[0]=0;
+    }
+    if (tune.prompt || !channel_ready()) {
+        const char *message = tune.prompt ? (band ? "APRS again to move to A" : "APRS again to move to B") :
+                              tune.failed==2 ? "Check FM restore" :
+                              tune.failed ? "Need idle FM VFO or MR" :
+                              tune.restoring ? "Restoring FM..." : "Tuning APRS...";
+        model.warn=1;
+        model.event=ADL_EVENT_NONE;
+        for (i=0; message[i]; ++i) model.warn_text[i]=message[i];
+        model.warn_text[i]=0;
     }
     previous = rd8(ADL_RAM) == ADL_MAGIC0 && rd8(ADL_RAM + 3u) == ADL_SCREEN_HOME ? side_state.crc : 0x10000u;
     /* Composed in place. Every caller of the stock sender FFF8F81C is
@@ -550,6 +872,7 @@ void aprs_ui_tick(void)
     const struct aprs_control_context ctx = {0, 0, 0};
     unsigned depth = rd8(0x139d7u);
     init();
+    if (service_ready()) radio_tick(heard_now());
     heard_tick();
     if (!rd8(0x12046u) && !rd8(0x12047u) && !rd8(0x12048u)) {
         STATE->module_press_claimed = 0;
@@ -583,6 +906,14 @@ void aprs_ui_tick(void)
         }
     }
     menu_adopt();
+#ifdef APRS_NATIVE_DIAL
+    if (STATE->pending_open>=3u) {
+        unsigned band=STATE->pending_open-3u;
+        STATE->pending_open=0;
+        if (side_home() && home_entry() && head_has_adl() && service_ready() && focus()==band)
+            toggle_channel(band,heard_now());
+    }
+#endif
     if (STATE->pending_open) {
         unsigned from_side = STATE->pending_open == 2u;
         STATE->pending_open = 0;
@@ -596,6 +927,13 @@ void aprs_ui_tick(void)
                 /* Open on Auto TX: OK then does what QUICK did on the old
                  * Monitor page. Beacon now (an immediate TX) needs a move. */
                 EDITOR->page = EDITOR_STATUS;
+                EDITOR->dial_valid=0;
+                if (!from_side && !tune.active
+#if defined(INTEGRATED_BUILD) || defined(APRS_UI_HOST_TEST)
+                    && !owned_module()
+#endif
+                ) begin_channel(focus(),1,heard_now());
+                EDITOR->item=0;
                 EDITOR->selected = MAIN_AUTO;
             } else {
                 STATE->owned = 0;
@@ -616,12 +954,18 @@ void aprs_ui_tick(void)
             } else
 #endif
             if(EDITOR->dial_valid && STATE->owned && !STATE->suspended && our_page() &&
-               EDITOR->page!=EDITOR_HEARD_DETAIL && EDITOR->page!=EDITOR_DETAILS && !aprs_settings_busy())
-                aprs_editor_dial(EDITOR,i,delta,&aprs_settings_state()->draft);
+               EDITOR->page!=EDITOR_HEARD_DETAIL && EDITOR->page!=EDITOR_DETAILS && !aprs_settings_busy()) {
+                if (delta && tune.active && i==tune.band && EDITOR->page==EDITOR_STATUS) {
+                    dial_channel(delta,heard_now());
+                } else {
+                    aprs_editor_dial(EDITOR,i,delta,&aprs_settings_state()->draft);
+                }
+            }
             EDITOR->last_dial[i]=d[i];
         }
         EDITOR->dial_valid=1;
     }
+    channel_tick(heard_now());
     if (!STATE->owned) side_tick();
     else side_state.shown = 0;
     if (!STATE->owned) {
@@ -637,6 +981,7 @@ void aprs_ui_tick(void)
                 (wait == WAIT_BAND || wait == WAIT_FREQUENCY))
                 mark = '!';
         }
+        if (!tune.active && tune.failed && (int32_t)(tune.prompt_until-heard_now())>0) mark='!';
         aprs_home_badge(mark);
     }
 }
@@ -651,7 +996,7 @@ static unsigned monitor_model(struct aprs_view_input *in, struct aprs_view_stati
     unsigned have_fix, n, r, c, km = stock_km();
     uint32_t now = heard_now();
     aprs_dashboard_input(in);
-    in->tx_band = aprs_pref_band(aprs_settings_active()) ? 'B' : 'A';
+    in->tx_band = tune.active ? 'A'+tune.band : '-';
     n = first < HEARD->count ? HEARD->count - first : 0;
     if (n > max) n = max;
     for (have_fix = 0, r = 0; r < n; ++r) have_fix |= HEARD->entries[first + r].has_position;
@@ -709,9 +1054,12 @@ static void main_rows(uint8_t *buf)
     /* The title names the list; the buttons carry armed state and countdown.
      * Anything that needs the operator (a wait, fault, TX, notice) takes it. */
     if ((view.state == VIEW_OFF || view.state == VIEW_ARMED) && !in.pending) {
-        const char *title = "LAST HEARD";
-        for (c = 0; title[c]; ++c) line[c] = title[c];
-        line[c] = 0;
+        const char *title = !tune.active ? "Press APRS on Home" :
+            !channel_ready() ? "Tuning APRS..." : 0;
+        if (title) {
+            for (c = 0; title[c]; ++c) line[c] = title[c];
+            line[c] = 0;
+        } else aprs_title(line,aprs_channel);
     } else {
         for (c = 0; c < PAGE_COLS; ++c) line[c] = view.rows[0][c];
         line[PAGE_COLS] = 0;
@@ -727,11 +1075,15 @@ static void main_rows(uint8_t *buf)
         } else if (!count && !i) {
             const char *empty = "No stations heard yet";
             for (c = 0; empty[c]; ++c) line[c + 2] = empty[c];
+        } else if (!count && i==4) {
+            const char *hint = tune.band ? "B channel   A list" : "A channel   B list";
+            for (c = 0; hint[c]; ++c) line[c + 2] = hint[c];
         }
         aprs_editor_row(buf, i + 2u, line);
     }
     /* Buttons. Each records what it shows; a press acts on that, never on
      * a fresh toggle. Nothing acts while settings save. */
+    buttons.owner=tune.active ? tune.band : APRS_NONE;
     buttons.focus = EDITOR->selected == MAIN_AUTO ? 1u : EDITOR->selected == MAIN_SEND ? 2u : 0u;
     buttons.auto_state = armed == 1 ? ADL_AUTO_ON : armed == 3 ? ADL_AUTO_FAULT : ADL_AUTO_OFF;
     EDITOR->displayed_auto = armed == 1 ? 'D' : 'A';
@@ -757,9 +1109,9 @@ static void main_rows(uint8_t *buf)
     } else {
         buttons.beacon_state = ADL_BEACON_READY; EDITOR->displayed_beacon = 'N';
     }
-    if (aprs_settings_busy()) {
+    if (aprs_settings_busy() || !tx_channel()) {
         EDITOR->displayed_auto = EDITOR->displayed_beacon = 0;
-        buttons.beacon_state = ADL_BEACON_WAIT;
+        buttons.beacon_state = !channel_ready() || !aprs_tx_allowed(aprs_channel) ? ADL_BEACON_RX_ONLY : ADL_BEACON_WAIT;
     }
     buttons.info[0][0] = 'T'; buttons.info[0][1] = 'X'; buttons.info[0][2] = ' ';
     buttons.info[0][3] = in.tx_band ? in.tx_band : '?'; buttons.info[0][4] = 0;
@@ -779,6 +1131,126 @@ static void main_rows(uint8_t *buf)
 #else
 #define MAIN_VERSION_ADDR 0xfff00480u    /* the install trigger, e.g. "1.62-E00" */
 #endif
+/* The display list fits even with all twelve contacts. Use page rows
+ * for the legend so its cost is independent of callsign length. */
+static void radar_page(uint8_t *buf)
+{
+    static const unsigned ranges[] = {2,10,25,50,100};
+    static const char *const labels[] = {"2","10","25","50","100"};
+    struct adl_builder b;
+    struct aprs_input fix;
+    struct aprs_coordinate from;
+    unsigned valid = aprs_gps_snapshot(&fix,rd8), km = stock_km();
+    unsigned scale = ranges[EDITOR->zoom] * 10u;
+    unsigned rotation=valid && DRIVE->heading_up && DRIVE->moving ? DRIVE->course : 0;
+    unsigned count = 0, i, pick, at = 0, positioned = 0;
+    uint32_t now = heard_now();
+    char line[27]="RADAR   ";
+    if (valid && DRIVE->heading_up && DRIVE->moving) {
+        const char *label="TRACK   ";
+        for (i=0;i<8;++i) line[i]=label[i];
+    }
+    at=8;
+    struct { uint8_t index, x, y; uint16_t range, bearing; } points[APRS_HEARD_CAPACITY];
+
+    EDITOR->radar_valid = 0;
+    /* Clear labels left by a previous selection before drawing an empty scope. */
+    for (i=2; i<=6; ++i) aprs_editor_row(buf,i,"");
+    if (valid) aprs_geo_from_fix(&fix,&from);
+    for (i=0; valid && i<HEARD->count; ++i) {
+        const struct aprs_heard_entry *e = &HEARD->entries[i];
+        unsigned range, bearing;
+        if (!e->has_position || now-e->time_ms >= 1800000u) continue;
+        aprs_geo_range(&from,&e->position,&range,&bearing);
+        range = aprs_view_distance(range,km);
+        ++positioned;
+        if (range > 1000u) continue;
+        while (EDITOR->auto_range && scale<range) scale=ranges[++EDITOR->zoom]*10u;
+        if (range > scale) continue;
+        points[count].index = (uint8_t)i;
+        points[count].range = (uint16_t)range;
+        points[count].bearing = (uint16_t)bearing;
+        ++count;
+    }
+    if (count) EDITOR->auto_range=0;
+    for (i=0; i<count; ++i) {
+        int x,y;
+        aprs_geo_offset((points[i].bearing+360u-rotation)%360u,
+                        (points[i].range*49u + scale/2u)/scale,&x,&y);
+        points[i].x=(uint8_t)(61+x);
+        points[i].y=(uint8_t)(68+y);
+    }
+    EDITOR->visible = (uint8_t)count;
+    pick = count ? EDITOR->contact % count : 0;
+    EDITOR->contact = (uint8_t)pick;
+    adl_begin(&b,ADL_RECORD,ADL_SCREEN_PANEL);
+    adl_rect(&b,ADL_CLEAR,0,0,PANEL_CONTENT_WIDTH,128);
+    adl_circle(&b,61,68,49);
+    adl_circle(&b,61,68,25);
+    int nx,ny;
+    aprs_geo_offset(360u-rotation,53,&nx,&ny);
+    adl_text(&b,(unsigned)(56+nx),(unsigned)(62+ny),10,ADL_STYLE(12,1,0),"N");
+    adl_rect(&b,ADL_FILL,57,68,9,1);
+    adl_rect(&b,ADL_FILL,61,64,1,9);
+    for (i=0; i<count; ++i) {
+        const struct aprs_heard_entry *e = &HEARD->entries[points[i].index];
+        unsigned x = points[i].x, y = points[i].y;
+        unsigned r = now-e->time_ms < 300000u ? 2u : 1u;
+        if (e->motion==255) adl_circle(&b,x,y,4);
+        else if (e->repeated) adl_circle(&b,x,y,r);
+        else adl_rect(&b,ADL_FILL,x-r,y-r,2*r+1,2*r+1);
+        if (i==pick) {
+            adl_circle(&b,x,y,6);
+            if (e->motion && e->motion!=255) {
+                int dx,dy;
+                for (unsigned j=7;j<=10;++j) {
+                    aprs_geo_offset((e->motion-1u)*2u+360u-rotation,j,&dx,&dy);
+                    adl_rect(&b,ADL_FILL,(unsigned)((int)x+dx),(unsigned)((int)y+dy),2,2);
+                }
+            }
+        }
+    }
+    for (i=0; labels[EDITOR->zoom][i]; ++i) line[at++]=labels[EDITOR->zoom][i];
+    line[at++]=' '; line[at++]=km?'k':'m'; line[at++]=km?'m':'i'; line[at]=0;
+    aprs_editor_row(buf,0,line);
+    if (!count) {
+        if (!tune.active || !side_tuned(tune.band)) {
+            aprs_editor_row(buf,2,!tune.active ? "Press APRS on Home" : tune.band ? "B off channel" : "A off channel");
+            aprs_editor_row(buf,3,aprs_profiles[aprs_channel].name);
+        } else if (!valid) aprs_editor_row(buf,2,"Waiting for GPS");
+        else if (positioned) {
+            aprs_editor_row(buf,2,"Outside range");
+            aprs_editor_row(buf,3,scale<1000u?"A to zoom out":"Beyond max");
+        } else if (!HEARD->count) aprs_editor_row(buf,2,"Waiting for RX");
+        else aprs_editor_row(buf,2,"No recent positions");
+    }
+    if (count) {
+        struct aprs_view_station s = {0};
+        HEARD->detail = HEARD->entries[points[pick].index];
+        s.has_range=1; s.km=(uint8_t)km;
+        s.age_s=(now-HEARD->detail.time_ms)/1000u;
+        s.range_tenths=points[pick].range;
+        s.bearing_deg=points[pick].bearing;
+        for(i=0;i<26;++i) line[i]=' ';
+        line[26]=0;
+        aprs_view_station_row(line,&s);
+        aprs_editor_row(buf,2,HEARD->detail.call);
+        aprs_editor_row(buf,3,line+10);
+        aprs_editor_row(buf,4,HEARD->detail.motion==255?"Weather":HEARD->detail.repeated ? "Via digi" : "Direct");
+    }
+    aprs_editor_row(buf,5,"A zoom   B station");
+    aprs_editor_row(buf,6,count?"QUICK info":"");
+    for (i=0;i<6;++i)
+        adl_row(&b,125,5+i*20,ADL_STYLE(i==1 && count ? 5 : 12,0,0),i ? i+1 : 0,0);
+    if (count) {
+        adl_rect(&b,ADL_FILL,224,18,56,28);
+        adl_rect(&b,ADL_FILL,224,98,56,28);
+        adl_text(&b,225,23,56,ADL_STYLE(12,1,1),"NEXT");
+        adl_text(&b,225,105,56,ADL_STYLE(12,1,1),"OPEN");
+    }
+    if (adl_end(&b,0) && count) EDITOR->radar_valid=1;
+}
+
 /* About: our draw list over the stock Version page. The page is tagged so the
  * head runs the list; the stock rows stay underneath for a head without it. */
 static void about_page(uint8_t *buf)
@@ -813,6 +1285,7 @@ static void about_page(uint8_t *buf)
     if ((unsigned)(rd8(ADL_RAM + 6u) | rd8(ADL_RAM + 7u) << 8) != previous) side_dirty();
 }
 #endif
+#include "radio_pages.h"
 static void ui_page_body(uint8_t *buf);
 void aprs_ui_page(uint8_t *buf)
 {
@@ -823,6 +1296,9 @@ void aprs_ui_page(uint8_t *buf)
         unsigned previous = rd8(ADL_RAM) == ADL_MAGIC0 ? (unsigned)(rd8(ADL_RAM + 6u) | rd8(ADL_RAM + 7u) << 8) : 0x10000u;
         /* In place; an invalid page leaves no record. */
         if (EDITOR->page == EDITOR_STATUS) (void)adl_main(buf, &buttons, ADL_RECORD);
+        else if (EDITOR->page == EDITOR_RADAR && head_has_adl()) radar_page(buf);
+        else if (EDITOR->page==EDITOR_WX && DRIVE->graph && head_has_adl()) weather_graph(buf);
+        else if (EDITOR->page>=EDITOR_ACTIVITY && head_has_adl()) radio_panel();
         else (void)adl_panel(buf, ADL_RECORD);
         if (rd8(ADL_RAM) == ADL_MAGIC0 && (unsigned)(rd8(ADL_RAM + 6u) | rd8(ADL_RAM + 7u) << 8) != previous)
             side_dirty();   /* a button can change while the rows do not */
@@ -886,6 +1362,18 @@ static void ui_page_body(uint8_t *buf)
     }
 #endif
     if(EDITOR->page==EDITOR_ACTIONS || EDITOR->page==EDITOR_HEARD) EDITOR->page=EDITOR_STATUS; /* retired */
+    if (EDITOR->page>=EDITOR_ACTIVITY) {
+        radio_rows(buf);
+        STATE->displayed_command=0;
+        return;
+    }
+    if (EDITOR->page == EDITOR_RADAR) {
+        for (i=0;i<7;++i) aprs_editor_row(buf,i,"");
+        aprs_editor_row(buf,1,"APRS MENU / BACK: STATUS");
+        aprs_editor_row(buf,0,"Radar needs head 1.26+");
+        STATE->displayed_command=0;
+        return;
+    }
     if(EDITOR->page==EDITOR_HEARD_DETAIL){
         struct aprs_input fix;
         struct aprs_coordinate from;
@@ -914,8 +1402,12 @@ static void ui_page_body(uint8_t *buf)
         if(settings->status==SETTINGS_FAILED) aprs_editor_notice(EDITOR,"Save failed: old kept");
         else if(settings->status==SETTINGS_SAVED && EDITOR->notice[0]=='S') aprs_editor_notice(EDITOR,"Settings saved");
         else if(settings->status==SETTINGS_RAM && EDITOR->notice[0]=='S') aprs_editor_notice(EDITOR,"RAM only: resets at boot");
+        EDITOR->heading_up=DRIVE->heading_up;
         aprs_editor_render(EDITOR,&settings->draft,armed_code(),
             settings->status | (aprs_preferences_equal(&settings->draft,&settings->active)?0u:0x80u),buf);
+        if (EDITOR->page==EDITOR_CHANNEL)
+            aprs_editor_row(buf,4,!tune.active ? "Press APRS on Home" : !channel_ready() ?
+                            "Tuning APRS..." : tune.band ? "APRS on B" : "APRS on A");
         STATE->displayed_command=0;
         return;
     }

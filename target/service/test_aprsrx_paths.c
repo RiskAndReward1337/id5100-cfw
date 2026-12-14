@@ -1,0 +1,62 @@
+#include <assert.h>
+#include <stdio.h>
+
+#define INTEGRATED_BUILD
+#define MODULE_NO_HEADER
+#define APRSRX_MMIO_TEST
+#include "../modules/aprsrx/aprsrx.c"
+
+_Alignas(4) uint8_t aprsrx_test_mmio[0x90000];
+uint8_t aprs_owner, aprs_channel;
+
+int main(void)
+{
+    aprsrx_init();
+    aprs_owner = APRS_NONE;
+    assert(aprsrx_rx_set(0) && !aprsrx_rx_set(1));
+    assert(!REG16(CMSTR1));
+
+    /* A uses the established AN11 path and 1200-baud sample clock. */
+    aprs_owner = 0;
+    assert(aprsrx_rx_set(1));
+    assert(REG32(D2) == AD2_ADDRD && REG32(D3 + 4) == AD2_ADCSR);
+    assert(REG32(D2C) == 0x70bu && BLK->adcsr == 0xe3u);
+    assert(REG8(ISELR100) == 2 && REG8(IER0C) == 0x10u);
+    assert(REG16(CMCOR2) == 639u);
+
+    /* Changing owner before stopping must still release the old ADC route. */
+    aprs_owner = 1;
+    aprs_channel = APRS_SOUND_UHF;
+    assert(aprsrx_rx_set(0));
+    assert(!REG8(ISELR100) && !REG8(IER0C));
+
+    /* A conflicting ADI0 owner or stock ADC mode is left alone. */
+    REG8(ISELR098) = 1;
+    assert(!aprsrx_rx_available(1) && !aprsrx_rx_set(1));
+    assert(REG8(ISELR098) == 1u && !REG16(CMSTR1));
+    REG8(ISELR098) = 0;
+    REG8(AD0_ADCSR + 1) = 0x25;
+    assert(!aprsrx_rx_available(1) && !aprsrx_rx_set(1));
+    assert(REG8(AD0_ADCSR + 1) == 0x25);
+
+    REG8(AD0_ADCSR + 1) = 4;  /* software-start, single conversion */
+    REG8(0x87344u) = 1;      /* ADI0 must never reach the CPU */
+    assert(!aprsrx_rx_available(1) && !aprsrx_rx_set(1));
+    assert(REG8(0x87344u) == 1);
+    REG8(0x87344u) = 0;
+    REG8(AD0_ADCSR) = 0x82;   /* remember stock channel AN2 */
+    assert(aprsrx_rx_available(1) && aprsrx_rx_set(1));
+    assert(REG32(D2) == AD0_ADDRA && REG32(D3 + 4) == AD0_ADCSR);
+    assert(REG32(D2C) == 0x709u && BLK->adcsr == 0xe0u);
+    assert(REG8(ISELR098) == 2 && REG8(IER0C) == 0x04u);
+    assert(REG16(CMCOR2) == 159u);
+    REG8(AD0_ADCSR) = BLK->adcsr;    /* simulated start in flight */
+    REG8(IER0C) |= 0x10u;           /* unrelated interrupt must survive */
+    aprs_owner = APRS_NONE;
+    assert(aprsrx_rx_set(0));
+    assert(!REG8(ISELR098) && REG8(IER0C) == 0x10u);
+    assert(REG8(AD0_ADCSR) == 0x82u && REG8(AD0_ADCSR + 1u) == 4u);
+    assert(!REG16(CMSTR1) && !REG8(D2C + 7) && !REG8(D3C + 7));
+    puts("APRS sampler paths: A/B DMA, clocks, ownership, busy ADC and stop passed");
+    return 0;
+}

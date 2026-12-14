@@ -1,9 +1,9 @@
-/* RAM module: APRS receiver on band A's flat discriminator tap (AN11,
- * L_WXALT). Design and evidence: notes/APRS-RX.md.
+/* APRS receiver on the chosen band's flat discriminator tap.
+ * The standalone module uses band A. See notes/APRS-RX.md.
  *
  * Sampler (no CPU interrupt, no flash):
- *   CMT2 compare @ 9600.000 Hz --CMI2--> DMAC3: writes 0xE3 (b7|ADIE|ADST|CH=AN11)
- *   into AD2.ADCSR --conversion end ADI2--> DMAC2: copies ADDRD into a
+ *   CMT2 compare --CMI2--> DMAC3: starts the selected ADC conversion.
+ *   Conversion end --ADI2 or ADI0--> DMAC2: copies the data register into a
  *   1024-sample ring at 0x1B800. Both channels free-run on their reload
  *   registers. A stock VIN read on the same unit costs at most one sample.
  *
@@ -19,6 +19,14 @@
  * ctl = 0 stops everything and puts CMT unit 1 back in module stop. */
 #include "../../platform/plat.h"
 #include "afsk.h"
+#ifdef INTEGRATED_BUILD
+#include "../../aprs_channel.h"
+#define FAST_PACKET aprs_fast(aprs_channel)
+#define RX_BAND aprs_owner
+#else
+#define FAST_PACKET 0
+#define RX_BAND 0
+#endif
 
 void page(uint8_t *buf, struct overlay *o);
 void tick(void);
@@ -38,7 +46,7 @@ struct rxblk {                              /* 0x1B700, big-endian like all RAM 
     uint32_t magic;                         /* +0x00 */
     uint8_t  ctl;                           /* +0x04 host writes: 0 stop, 1 run, 2 hold */
     uint8_t  state;                         /* +0x05 ST_* */
-    uint8_t  adcsr;                         /* +0x06 DMAC3 source byte (0xE3) */
+    uint8_t  adcsr;                         /* +0x06 DMAC3 source byte */
     uint8_t  fault;                         /* +0x07 last watchdog reason bit */
     uint32_t ticks;                         /* +0x08 */
     uint32_t rearms;                        /* +0x0C watchdog re-inits */
@@ -100,12 +108,23 @@ void tick(void) { }
 static struct rxblk host_blk;
 #define BLK (&host_blk)
 #else
-#define BLK ((volatile struct rxblk *)RXBLK_ADDR)
-#define RING ((volatile uint16_t *)RING_ADDR)
-
+#ifdef APRSRX_MMIO_TEST
+extern uint8_t aprsrx_test_mmio[];
+#define REG8(a)  (*(volatile uint8_t *)(aprsrx_test_mmio + (a)))
+#define REG16(a) (*(volatile uint16_t *)(aprsrx_test_mmio + (a)))
+#define REG32(a) (*(volatile uint32_t *)(aprsrx_test_mmio + (a)))
+#else
 #define REG8(a)  (*(volatile uint8_t *)(a))
 #define REG16(a) (*(volatile uint16_t *)(a))
 #define REG32(a) (*(volatile uint32_t *)(a))
+#endif
+#ifdef APRSRX_MMIO_TEST
+#define BLK ((volatile struct rxblk *)(aprsrx_test_mmio + RXBLK_ADDR))
+#define RING ((volatile uint16_t *)(aprsrx_test_mmio + RING_ADDR))
+#else
+#define BLK ((volatile struct rxblk *)RXBLK_ADDR)
+#define RING ((volatile uint16_t *)RING_ADDR)
+#endif
 
 #define MSTPCRA   0x00080010u
 #define MSTPA14   (1u << 14)                /* CMT unit 1 (CMT2/CMT3) */
@@ -125,14 +144,20 @@ static struct rxblk host_blk;
 #define DMSCNT    0x00082502u
 
 #define IR030     0x0008701Eu
+#define IR098     0x00087062u
 #define IR100     0x00087064u
 #define ISELR030  0x0008711Eu
+#define ISELR098  0x00087162u
 #define ISELR100  0x00087164u
 #define IER03     0x00087203u               /* IEN6 = CMI2 */
-#define IER0C     0x0008720Cu               /* IEN4 = ADI2 */
+#define IER0C     0x0008720Cu               /* IEN2 = ADI0, IEN4 = ADI2 */
 
 #define AD2_ADDRD 0x00088086u
 #define AD2_ADCSR 0x00088090u
+#define AD0_ADDRA 0x00088040u
+#define AD0_ADCSR 0x00088050u
+#define AD0_IPR   0x00087344u               /* IPR44 */
+#define MSTPA23   (1u << 23)                /* AD0 */
 #define TSTRB     0x00088170u               /* bit 3 = TPU9 (stock band-A tone ISR) */
 
 /* Free-running TPU0 counter, PCLK/1 = 49.152 MHz, 16 bit: one sample is far
@@ -147,10 +172,16 @@ static struct rxblk host_blk;
  * barrier; the value is still one byte read, unchanged. */
 static uint8_t rd_low(uintptr_t a)
 {
+#ifndef APRSRX_MMIO_TEST
     __asm__ volatile("" : "+r"(a));
-    return *(volatile uint8_t *)a;
+#endif
+    return REG8(a);
 }
-static uint8_t busy_byte(void) { return rd_low(BUSY_BAND0); }
+/* This is the live DMA configuration, independent of a pending UI change. */
+static uint8_t sampling_band, sampling_fast;
+static uint8_t sampler_active;
+static uint8_t ad0_idle_channel;
+static uint8_t busy_byte(void) { return rd_low(BUSY_BAND0 + 0x20u * sampling_band); }
 
 /* Transmit in progress on either band (notes/APRS-TX.md): the stock TX path
  * flag 0x12422 bit 7 (enter-TX sets it, leave-TX clears it) or a per-band
@@ -167,34 +198,57 @@ static int tx_active(void)
 }
 #define GATE_PREROLL 128u                   /* 13 ms: 65-tap history + window */
 
-#define ADCSR_VAL 0xE3u                     /* b7=1 (manual), ADIE, ADST, CH=3 (AN11) */
+#define ADCSR_A 0xE3u                       /* b7=1 (manual), ADIE, ADST, CH=3 */
+#define ADCSR_B 0xE0u                       /* b7=1 (manual), ADIE, ADST, CH=0 */
 #define CBC3_MAX  0x03FFFFFFu
+
+static uint32_t adc_data(unsigned side) { return side ? AD0_ADDRA : AD2_ADDRD; }
+static uint32_t adc_csr(unsigned side) { return side ? AD0_ADCSR : AD2_ADCSR; }
+static uint32_t adc_request(unsigned side) { return side ? IR098 : IR100; }
+static uint32_t adc_route(unsigned side) { return side ? ISELR098 : ISELR100; }
+static uint8_t adc_enable(unsigned side) { return side ? 0x04u : 0x10u; }
+static uint32_t adc_trigger(unsigned side) { return side ? 0x09u : 0x0Bu; }
 
 static uint32_t irq_off(void)
 {
+#ifdef APRSRX_MMIO_TEST
+    return 0;
+#else
     uint32_t psw;
     __asm__ volatile("mvfc psw, %0\n\tclrpsw i" : "=r"(psw) :: "memory");
     return psw;
+#endif
 }
 
 static void irq_restore(uint32_t psw)
 {
+#ifdef APRSRX_MMIO_TEST
+    (void)psw;
+#else
     if (psw & (1u << 16)) __asm__ volatile("setpsw i" ::: "memory");
+#endif
 }
 
 static void hw_stop(int to_module_stop)
 {
-    uint32_t psw;
+    unsigned side = sampling_band;
+    uint32_t psw = irq_off();
     REG16(CMSTR1) = (uint16_t)(REG16(CMSTR1) & ~1u);    /* no more ADC starts */
     REG8(D3C + 7) = 0;
     REG8(D2C + 7) = 0;
-    psw = irq_off();
     REG8(IER03) = (uint8_t)(REG8(IER03) & ~0x40u);
-    REG8(IER0C) = (uint8_t)(REG8(IER0C) & ~0x10u);
-    REG8(ISELR030) = 0;
-    REG8(ISELR100) = 0;
+    if (REG8(ISELR030) == 2u) REG8(ISELR030) = 0;
     REG8(IR030) = 0;
-    REG8(IR100) = 0;
+    /* AD0 belongs to stock between sessions. Undo our interrupt and any
+     * in-flight AN0 start, but leave another channel's stock conversion alone. */
+    if (side && (REG8(AD0_ADCSR) & 0x4fu) == 0x40u)
+        REG8(AD0_ADCSR) = (uint8_t)(0x80u | ad0_idle_channel);
+    if (REG8(adc_route(side)) == 2u) {
+        REG8(IER0C) = (uint8_t)(REG8(IER0C) & ~adc_enable(side));
+        REG8(adc_route(side)) = 0;
+        REG8(adc_request(side)) = 0;
+    }
+    sampler_active = 0;
     if (to_module_stop) {
         REG16(CMCR2) = 0;
         if (!(REG16(CMSTR1) & 2u))          /* CMT3 shares the unit: leave it powered if in use */
@@ -203,28 +257,59 @@ static void hw_stop(int to_module_stop)
     irq_restore(psw);
 }
 
-static void hw_start(void)
+/* AD0 is shared with stock RSSI and tone reads. Use the existing software
+ * single-conversion mode. Never set its clock, priority or module-stop bit. */
+static int adc_available(unsigned side)
+{
+    if (side > 1u) return 0;
+    if (sampler_active && side == sampling_band) return 1;
+    if (REG8(adc_route(side)) || (REG8(IER0C) & adc_enable(side))) return 0;
+    if (side && ((REG32(MSTPCRA) & MSTPA23) || (REG8(AD0_IPR) & 0x0fu) ||
+                 (REG8(AD0_ADCSR) & 0x60u) || (REG8(AD0_ADCSR + 1u) & 0xf3u)))
+        return 0;
+    return 1;
+}
+
+int aprsrx_rx_available(unsigned side) { return adc_available(side); }
+
+static int hw_start(void)
 {
     volatile struct rxblk *b = BLK;
+    unsigned side = RX_BAND;
+    unsigned fast = FAST_PACKET;
     uint32_t psw;
 
-    hw_stop(0);
-    b->adcsr = ADCSR_VAL;
+    if (sampler_active) hw_stop(0);
+    if (!adc_available(side)) return 0;
+    if (REG8(ISELR030) || (REG8(IER03) & 0x40u) ||
+        (REG16(CMSTR1) & 1u) || (REG8(D2C + 7) & 1u) || (REG8(D3C + 7) & 1u))
+        return 0;
+    if (side) ad0_idle_channel = REG8(AD0_ADCSR) & 0x0fu;
+    if (sampling_band != side || sampling_fast != fast) {
+        afsk_change_modem(&D);
+        acc_sum = acc_sq = 0;
+        acc_min = 0xffffu; acc_max = acc_n = 0;
+        b->lvl_min = b->lvl_max = b->lvl_mean = b->lvl_sd = 0;
+        b->gate_state = 0;
+    }
+    sampling_band = (uint8_t)side;
+    sampling_fast = (uint8_t)fast;
+    b->adcsr = side ? ADCSR_B : ADCSR_A;
 
-    /* DMAC2: ADDRD (16-bit, fixed) -> ring (plus), reload all three */
+    /* DMAC2: ADC result (16-bit, fixed) -> ring (plus), reload all three */
     REG32(D2 + 0xC) = 0x00010100u;          /* SZSEL=16, DMOD=plus, SMOD=fixed */
-    REG32(D2 + 0x0) = AD2_ADDRD;  REG32(D2R + 0x0) = AD2_ADDRD;
+    REG32(D2 + 0x0) = adc_data(side); REG32(D2R + 0x0) = adc_data(side);
     REG32(D2 + 0x4) = RING_ADDR;  REG32(D2R + 0x4) = RING_ADDR;
     REG32(D2 + 0x8) = RING_N * 2u; REG32(D2R + 0x8) = RING_N * 2u;
-    REG32(D2C + 0) = 0x0000070Bu;           /* BRLOD|SRLOD|DRLOD, DCTG=ADI2 */
+    REG32(D2C + 0) = 0x00000700u | adc_trigger(side); /* BRLOD|SRLOD|DRLOD */
     REG8(D2C + 4) = 1;                      /* DSCLR */
     REG8(D2C + 5) = 0;                      /* ECLR=0: keep DEN at block end */
     REG8(D2C + 6) = 0;                      /* DREQ=0 */
 
-    /* DMAC3: rxblk.adcsr (8-bit, fixed) -> AD2.ADCSR (fixed) */
+    /* DMAC3: rxblk.adcsr (8-bit, fixed) -> ADC control (fixed) */
     REG32(D3 + 0xC) = 0x00000000u;
     REG32(D3 + 0x0) = RXBLK_ADDR + 6u; REG32(D3R + 0x0) = RXBLK_ADDR + 6u;
-    REG32(D3 + 0x4) = AD2_ADCSR;       REG32(D3R + 0x4) = AD2_ADCSR;
+    REG32(D3 + 0x4) = adc_csr(side);   REG32(D3R + 0x4) = adc_csr(side);
     REG32(D3 + 0x8) = CBC3_MAX;        REG32(D3R + 0x8) = CBC3_MAX;
     REG32(D3C + 0) = 0x00000703u;           /* reloads, DCTG=CMI2 */
     REG8(D3C + 4) = 1;
@@ -237,16 +322,17 @@ static void hw_start(void)
 
     psw = irq_off();
     REG8(IR030) = 0;
-    REG8(IR100) = 0;
+    REG8(adc_request(side)) = 0;
     REG8(ISELR030) = 2;                     /* -> DMAC only; IPR stays 0 */
-    REG8(ISELR100) = 2;
+    REG8(adc_route(side)) = 2;
     REG8(IER03) = (uint8_t)(REG8(IER03) | 0x40u);
-    REG8(IER0C) = (uint8_t)(REG8(IER0C) | 0x10u);
+    REG8(IER0C) = (uint8_t)(REG8(IER0C) | adc_enable(side));
     REG32(MSTPCRA) &= ~MSTPA14;
     irq_restore(psw);
 
     REG16(CMCR2) = CMCR_VAL;
-    REG16(CMCOR2) = CMCOR_VAL;
+    /* G3RUH: PCLK / 8 / 160 = 38400 samples/s. */
+    REG16(CMCOR2) = fast ? 159u : CMCOR_VAL;
     REG16(CMCNT2) = 0;
     REG16(CMSTR1) = (uint16_t)(REG16(CMSTR1) | 1u);
 
@@ -254,18 +340,23 @@ static void hw_start(void)
     ridx = (uint16_t)((REG32(D2 + 0x4) - RING_ADDR) / 2u);
     pend = 0;
     afsk_reset_link(&D);
+    sampler_active = 1;
+    return 1;
 }
 
 /* 0 = all ours, else a bit naming the first register stock changed */
 static uint8_t hw_check(void)
 {
+    unsigned side = sampling_band;
     if (REG32(MSTPCRA) & MSTPA14) return 0x01;
-    if (!(REG16(CMSTR1) & 1u)) return 0x02;
+    if (!sampler_active || !(REG16(CMSTR1) & 1u)) return 0x02;
     if ((REG16(CMCR2) & 0x43u) != CMCR_VAL) return 0x04;
     if (!(REG8(D2C + 7) & 1u) || !(REG8(D3C + 7) & 1u)) return 0x08;
-    if (REG8(ISELR030) != 2 || REG8(ISELR100) != 2) return 0x10;
-    if (!(REG8(IER03) & 0x40u) || !(REG8(IER0C) & 0x10u)) return 0x20;
+    if (REG8(ISELR030) != 2 || REG8(adc_route(side)) != 2) return 0x10;
+    if (!(REG8(IER03) & 0x40u) || !(REG8(IER0C) & adc_enable(side))) return 0x20;
     if (!(REG8(DMSCNT) & 1u)) return 0x40;
+    if (side && ((REG32(MSTPCRA) & MSTPA23) || (REG8(AD0_IPR) & 0x0fu) ||
+                 (REG8(AD0_ADCSR + 1u) & 0xf3u))) return 0x80;
     return 0;
 }
 
@@ -282,14 +373,14 @@ static int hw_stopped(void)
 int aprsrx_rx_set(unsigned enabled)
 {
     if (enabled) {
-        if (!hw_check()) return 1;
-        hw_start();
-        pend = 0;
-        return hw_check() == 0;
+        if (sampling_band == RX_BAND && sampling_fast == FAST_PACKET && !hw_check()) return 1;
+        return hw_start() && hw_check() == 0;
     }
-    if (!hw_stopped()) hw_stop(0);
-    afsk_reset_link(&D);
-    pend = 0;
+    if (sampler_active) {
+        hw_stop(0);
+        afsk_reset_link(&D);
+        pend = 0;
+    }
     return hw_stopped();
 }
 
@@ -364,7 +455,7 @@ static void drain(unsigned budget)
     if (n > b->max_backlog) b->max_backlog = n;
     replay = 0;
     if (b->gate_mode) {
-        /* Squelch gate: only demodulate while band A reports busy, and when it
+        /* Squelch gate: only demodulate while this band reports busy, and when it
          * opens, replay the last GATE_PREROLL samples so the FIR history,
          * correlator window and DPLL see the flags that opened it. */
         uint8_t busy = (uint8_t)((busy_byte() >> 7) & 1u);
@@ -393,7 +484,8 @@ static void drain(unsigned budget)
         uint16_t s = (uint16_t)(RING[ridx] & 0x3FFu);
         uint32_t wr0 = D.wr;
         uint16_t t0 = REG16(TPU0_TCNT), dt;
-        afsk_sample(&D, s);
+        if (sampling_fast) g3ruh_sample(&D, s);
+        else afsk_sample(&D, s);
         dt = (uint16_t)(REG16(TPU0_TCNT) - t0);
         b->cyc_sum += dt;
         if (++b->cyc_n >= (1ul << 19)) {    /* keep the mean, never wrap the sum */
@@ -428,7 +520,7 @@ void aprsrx_init(void)
         b->fault = 0;
         b->ticks = b->rearms = b->overruns = b->elapsed = b->delivered = 0;
         b->max_backlog = 0;
-        b->frames_addr = (uint32_t)&D.slot[0];
+        b->frames_addr = (uint32_t)(uintptr_t)&D.slot[0];
 #ifdef APRSRX_CAPTURE
         b->cap_addr = (uint32_t)&cap[0];
         b->cap_pos = 0; b->cap_state = 0; b->cap_thr = 14; b->cap_count = 0;
@@ -454,7 +546,8 @@ void tick(void)
     b->ticks++;
 
     if (b->ctl == CTL_STOP) {
-        if (b->state != ST_OFF) { hw_stop(1); b->state = ST_OFF; }
+        if (sampler_active) hw_stop(1);
+        b->state = ST_OFF;
         return;
     }
     if (tx_active()) {                      /* stand down; never counted as a fault */
@@ -471,9 +564,7 @@ void tick(void)
         return;
     }
     if (b->state == ST_OFF || b->state == ST_BUSY || b->state == ST_FAULT || b->state == ST_TX) {
-        hw_start();
-        pend = 0;
-        b->state = ST_RUN;
+        b->state = hw_start() ? ST_RUN : ST_BUSY;
         return;
     }
     if (b->ctl == CTL_HOLD) {               /* freeze the ring for a host dump */
@@ -481,15 +572,14 @@ void tick(void)
         return;
     }
     if (b->state == ST_HOLD) {              /* resume after a dump */
-        hw_start();
-        b->state = ST_RUN;
+        b->state = hw_start() ? ST_RUN : ST_BUSY;
         return;
     }
     f = hw_check();
     if (f) {
         b->fault = f;
         b->rearms++;
-        hw_start();
+        if (!hw_start()) b->state = ST_BUSY;
         return;
     }
     drain(RING_N);

@@ -1,0 +1,64 @@
+#ifndef APRS_CHANNEL_H
+#define APRS_CHANNEL_H
+#include <stdint.h>
+
+enum { APRS_NA, APRS_SOUND_VHF, APRS_SOUND_UHF };
+enum { APRS_NONE = 2 };
+extern uint8_t aprs_channel, aprs_owner, aprs_dial_owner;
+static const struct aprs_profile {
+    uint32_t hz;
+    uint8_t fast;
+    char name[17];
+} aprs_profiles[] = {
+#ifdef APRS_BANK
+#include "aprs_bank.inc"
+#else
+    {144390000u,0,"N AMERICA"},
+    {144350000u,1,"PUGET VHF"},
+    {440800000u,1,"PUGET UHF"},
+#endif
+};
+enum { APRS_CHANNELS = sizeof aprs_profiles / sizeof aprs_profiles[0] };
+
+static inline uint32_t aprs_frequency(unsigned channel)
+{
+    return channel < APRS_CHANNELS ? aprs_profiles[channel].hz : 0;
+}
+static inline int aprs_fast(unsigned channel)
+{
+    return channel < APRS_CHANNELS && aprs_profiles[channel].fast;
+}
+static inline int aprs_tx_allowed(unsigned channel)
+{
+#ifdef APRS_BANK
+    (void)channel;
+    return 0;
+#else
+    return channel == APRS_NA;
+#endif
+}
+static inline int aprs_tuned(unsigned channel, uint32_t hz)
+{
+    return channel < APRS_CHANNELS && hz - (aprs_frequency(channel) - 200u) <= 400u;
+}
+
+/* At most 24 characters including sub-kHz digits, plus terminator. */
+static inline void aprs_title(char *line, unsigned channel)
+{
+    unsigned i = 0, d, hz = aprs_frequency(channel);
+    const char *p = "APRS ";
+    while (*p) line[i++] = *p++;
+    ++channel;
+    if (channel >= 10) line[i++] = '0' + channel / 10;
+    line[i++] = '0' + channel % 10;
+    line[i++] = ' ';
+    for (d=100000000; d; d/=10) {
+        if (d==100000) line[i++] = '.';
+        line[i++] = '0' + hz / d % 10;
+        if (d<=1000 && !(hz%d)) break;
+    }
+    p = aprs_fast(channel-1) ? " 9600" : " 1200";
+    while (*p) line[i++] = *p++;
+    line[i] = 0;
+}
+#endif

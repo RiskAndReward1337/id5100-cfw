@@ -251,8 +251,11 @@ int adl_home(const struct adl_side *s, uint8_t *record, unsigned seq)
         if (s->packets > 1u) put(line, number(line, put(line, i, "  "), s->packets), " pkts");
         adl_text(&b, x0 + 2u, 67, w - 50u, ADL_STYLE(12, 0, 0), line);
     } else {
-        adl_text(&b, x0 + 2u, 36, w - 50u, ADL_STYLE(ADL_FONT_LARGE, 0, 0), "No stations");
-        adl_text(&b, x0 + 2u, 56, w - 50u, ADL_STYLE(12, 0, 0), "Listening");
+        unsigned font=s->channel_name[11] ? 12 : ADL_FONT_LARGE;
+        adl_text(&b, x0 + 2u, 36, w - 50u, ADL_STYLE(font, 0, 0),
+                 s->channel_name[0] ? s->channel_name : "No stations");
+        adl_text(&b, x0 + 2u, 56, w - 50u, ADL_STYLE(12, 0, 0),
+                 s->rx_running ? "Listening" : "Waiting for RX");
     }
     put(line, number(line, 0, s->heard), " heard");
     adl_text(&b, x0 + 2u, 81, w - 4u, ADL_STYLE(12, 0, 0), line);
@@ -367,6 +370,19 @@ int adl_main(const uint8_t *page, const struct adl_buttons *s, uint8_t *record)
         if (selected) adl_rect(&b, ADL_FILL, 4, y - 2, ADL_LIST_W, 16);
         else if (text[2] != ' ') adl_rect(&b, ADL_FILL, 4, y + 14, ADL_LIST_W, 1);
         adl_row(&b, 8, y, ADL_STYLE(PANEL_FONT, 0, selected), i + 2, 2);
+    }
+    if (s->beacon_state == ADL_BEACON_RX_ONLY) {
+        const char *tips[] = {"RX ONLY", s->owner ? "B dial" : "A dial", "Channel",
+                              s->owner ? "A dial" : "B dial", "List"};
+        if (s->owner>1) {
+            adl_text(&b,ADL_BUTTON_X,43,ADL_BUTTON_W,ADL_STYLE(12,1,0),"APRS");
+            adl_text(&b,ADL_BUTTON_X,57,ADL_BUTTON_W,ADL_STYLE(12,1,0),"OFF");
+            return adl_end(&b,0);
+        }
+        static const uint8_t y[] = {13,43,57,87,101};
+        for (i=0; i<5; ++i)
+            adl_text(&b,ADL_BUTTON_X,y[i],ADL_BUTTON_W,ADL_STYLE(12,1,0),tips[i]);
+        return adl_end(&b,0);
     }
     /* Auto latches: outlined off, filled on with the countdown. */
     button(&b, ADL_AUTO_Y, s->auto_state == ADL_AUTO_ON, s->focus == 1,
