@@ -224,12 +224,12 @@ void app_main(void) {
                          .stop_bits = UART_STOP_BITS_1,
                          .source_clk = UART_SCLK_DEFAULT};
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1, 4096, 0, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_param_config(UART_NUM_1, &cfg));
     /* Hand every byte up at once. The display streams continuously, so the
      * default FIFO-full threshold (~120 bytes) held a poll for >100 ms and
      * replies missed the 0.1 s challenge. ~1k interrupts/s at 9600. */
     ESP_ERROR_CHECK(uart_set_rx_full_threshold(UART_NUM_1, 1));
     ESP_ERROR_CHECK(uart_set_rx_timeout(UART_NUM_1, 1));
-    ESP_ERROR_CHECK(uart_param_config(UART_NUM_1, &cfg));
     ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1, -1, 12, -1, -1));
     ESP_ERROR_CHECK(gpio_set_pull_mode(12, GPIO_FLOATING));
     subscribe(BLE_HS_CONN_HANDLE_NONE);
