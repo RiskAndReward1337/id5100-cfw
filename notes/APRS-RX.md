@@ -1,9 +1,10 @@
 # APRS receive
 
 Current status: [STATUS](STATUS.md). Source: `target/modules/aprsrx/`.
-The receiver is permanently linked into the integrated MAIN service. It samples
-band A's pre-de-emphasis/pre-mute FM discriminator tap AN11 at9600 Hz via
-CMT2 -> DMAC3 -> ADC -> DMAC2 and demodulates bounded foreground samples.
+The receiver is permanently linked into the integrated MAIN service. The
+proven path samples band A's pre-de-emphasis/pre-mute FM discriminator tap
+AN11 at 9600 Hz via CMT2 → DMAC3 → ADC → DMAC2 and demodulates bounded
+foreground samples.
 Earlier standalone-module bring-up established CRC-good live reception;
 private capture receipts remain under `work/`.
 
@@ -103,7 +104,103 @@ loop-pass rate is not an independent timebase. Optional capture buffers and
 unbounded drain can change memory/latency materially. Keep per-pass work bounded.
 
 Early searches of the head/DSP queues did not establish an available stream of
-raw receive audio. The proven MAIN path is the analog AN11 discriminator tap;
+raw receive audio. The proven MAIN path is the analog AN11 discriminator tap.
 DTCS low-pass inputs and post-de-emphasis/muted speaker audio were poor choices.
-Remaining band-B parameterization, calibrated sensitivity/decode-rate comparison,
-voice/TSQL coexistence and station history are in [ROADMAP](ROADMAP.md).
+
+### Side selection in the 1.80 candidate
+
+The APRS owner selects one receiver at a time. The coordinator stops and
+acknowledges the old sampler before starting on a different band or
+profile. With no owner, the sampler remains off. The public ARX1 block
+keeps its layout and frame sequence numbering. Its DMA source byte at
+`+0x06` describes the last configured sampler.
+
+| Side | ADC start | DMA sample source | Conversion-end route |
+|---|---|---|---|
+| A | AD2.ADCSR `88090` ← `E3` | ADDRD `88086` (AN11) | ADI2 vector 100, DCTG `0B`, IER0C bit 4 |
+| B | AD0.ADCSR `88050` ← `E0` | ADDRA `88040` (AN0) | ADI0 vector 98, DCTG `09`, IER0C bit 2 |
+
+The Renesas RX610 hardware manual R01UH0032EJ0120 tables 10.4 and 12.4
+and section 23 provide the interrupt, DMA and ADC mappings. Stock
+`FFF5F501` uses AD0 on band B to read AN0 or AN1 with ADCR = 4. The
+candidate requires AD0 powered, software-start single conversion, a
+free route, and priority zero. It programs no AD0 mode or priority.
+Stop disconnects the selected DMA path and restores the idle AD0
+channel when the sampler still owns it. The stock audio and TX
+exclusions remain shared across both sides.
+
+Host MMIO tests cover both routes, 9600/38400 sample rates, resource
+refusal and release after ownership changes. Band B still needs live
+sampling and independent RF packet evidence. Measure delivered versus
+elapsed counts, RSSI and squelch behavior on both halves, and decode
+rate during stock AD0 activity. Compare both VHF and UHF at 1200 and
+9600 where test signals are available. See [ROADMAP](ROADMAP.md).
+
+## Known bug: a leftover sampler latches RX_FAULT
+
+**Symptom.** Found 2026-12-13 on MAIN 1.82-E00, with the XIAO KISS
+bridge wired to CP317/CP322/CP326. After the radio was moved, APRS
+entry showed `Need idle FM VFO or MR` on both A and B. The error
+survived a full DC power pull. With the receiver latched, the
+ID5100RX bridge has no frames to forward.
+
+**Evidence** (read-only RTS05 peeks; logs are
+`work/sci4-review/aprsdiag-*.log` and `rxregs-*.log`):
+
+| Read | Value | Meaning |
+|---|---|---|
+| Runner `1C310` phase/fault | `05`/`08` | `BEACON_PHASE_FAULT`, `BEACON_FAULT_RX` |
+| CMSTR1 `88010`, CMCR2 `88012` | `0000`, `0000` | Sample timer stopped |
+| D2C+7 `82417`, D3C+7 `8241F` | `01`, `01` | Both DMA channels still enabled |
+| ISELR030 / ISELR100 / IER03 / IER0C | `02`/`02`/`50`/`10` | Side-A DMA routing still set |
+| ARX1 `1B706` (adcsr) | `00` | `hw_start` has not run since the last reset (it writes `E3`) |
+| MOD_PTR `1C00C` + `1D000` image | `0001D000`, SHA matches `kissrx.bin` | RAM survived the power pull byte for byte |
+
+At 16:50, before the move, the same runner block read phase 0 and
+fault 0 with the KISS module loaded. The KISS module only uses
+`1D000–1D560` and never touches CMT, DMA or the ICU.
+
+**Mechanism (confirmed in code).** Some sampler hardware state
+survives a restart that clears the receiver's software state:
+
+1. `integrated_reset` zeroes `1B700–1B780` and the RX `.bss`, so
+   `sampler_active = 0`. Stock startup stops CMT unit 1.
+   DMAC2/3 and the ICU routes are left as they were.
+2. The coordinator starts with `SERVICE_RX_UNKNOWN` and calls
+   `rx_set(0)`. `aprsrx_rx_set(0)` only calls `hw_stop` when
+   `sampler_active` is set, so nothing disables the DMA channels.
+3. `hw_stopped()` requires both channels off. It returns 0, and
+   `service.c` latches `SERVICE_RX_FAULT`. By design that latch only
+   clears on reinitialization, and the same restart reproduces it.
+4. `RESOURCE_FAULT` then becomes `BEACON_FAULT_RX` in `beacon_run.c`.
+   `quiescent()` fails, so `can_tune()` fails and APRS entry refuses
+   on every side.
+
+**Cause of the dirty restart (confirmed 2026-12-13).** The XIAO
+back-powered the RX610 through D6→CP326. CP326 is pulled up to CP327
+(3.3 V), and D6 idles high. While the XIAO stayed powered, a radio DC
+pull kept RAM and DMA state alive, so there was never a real power-on
+reset. Removing XIAO power and radio DC together for 10 s cleared it.
+After that, `MOD_PTR` read 0, runner phase and fault read 0, ARX1 read
+ctl 1, state 1, adcsr `E3`, CMSTR1 `0001`, CMCR2 `00C0`, and the
+receiver decoded frames.
+
+**Workaround.** Remove XIAO power and radio DC together. Clearing the registers over the debug link
+does not clear the latch by itself, because `s->rx` stays
+`SERVICE_RX_FAULT` until the next restart.
+
+**Fixes to make:**
+
+- `aprsrx`: `rx_set(0)` and `aprsrx_init` should stop sampler
+  hardware that matches our own setup even when `sampler_active` is
+  0. Match on DMAC2 DCTG = `adc_trigger(side)`, DMAC3 source =
+  `RXBLK+6`, and `ISELR030 == 2`. Don't blindly clear DMAC2/3:
+  `hw_start` refuses when they're busy because stock may own them.
+  Add a host MMIO test for "DEN set, sampler_active clear → rx_set(0)
+  succeeds".
+- Platform: clear `MOD_PTR` (pool `spare[1]`) on every reset. A RAM
+  module currently survives a restart and runs from boot. `mod_check`
+  only validates the hook addresses, not the image.
+- Hardware: put a series resistor and diode, or a powered-down-tolerant
+  buffer, on D6→CP326. Alternatively, power the XIAO from a switched
+  radio rail so it can't outlive the radio.

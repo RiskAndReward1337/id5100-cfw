@@ -6,12 +6,14 @@ Current [status](STATUS.md); implementation `target/ui/`, dashboard adapter
 
 ## Operator contract
 
-F3's final **blank** home slot opens APRS; an assigned stock action wins.
-Entry never arms. Back is stock navigation and does not disarm. Boot
-disarms. From 1.63 the F3 label reads **APRS** (the home side shows armed
-state), or **APRS!** while a due beacon (auto or Beacon Now) is held by radio
-setup: TX band not focused or wrong frequency. There is no automatic band
-switch; the beacon waits for the operator.
+On MAIN 1.80 with the native dial hook and a 1.26+ head, F3's final
+**blank** home slot toggles APRS on the focused dual-watch side. An
+assigned stock action wins. Turning that side's dial cycles the APRS
+channels. The other dial stays stock. Press APRS on the other side twice
+within four seconds to move it. The first side restores before transfer.
+A focused tap opens Last Heard. Back from Last Heard preserves the mode.
+Entry never arms. Exiting, moving or changing channels disarms. A due
+beacon waits if the stock TX selector is elsewhere. See [APRS-DIAL](APRS-DIAL.md).
 
 From 1.64 the page is **Last Heard** on the left (title plus five stations,
 page rows 0 and 2..6; age, range, compass) ruled off from two buttons on the
@@ -21,21 +23,21 @@ countdown when on, outlined "FAULT / re-arm" after a latched fault.
 "QUEUED" while a manual beacon waits. TX band and sent count sit between.
 The buttons sit on the stock Version touch zones `1D:0A` (top right, Auto)
 and `1D:0C` (bottom right, Beacon), drawn and claimed only on a 1.26+ head.
-The title reads LAST HEARD unless a wait, fault, TX or notice needs it.
-The knob and Up/Down walk Auto, Beacon, then the stations; QUICK acts on the
+The title shows the channel unless a wait, fault, TX or notice needs it.
+The opposite knob and Up/Down walk Auto, Beacon, then the stations; QUICK acts on the
 focus (a ring marks a focused button). The page opens on Auto, so QUICK does
 what it did on the old Monitor page. Each button acts on what it last
 showed (`displayed_auto`, `displayed_beacon`), never a fresh toggle; a just
 sent or armed-and-queued Beacon is inert, and nothing acts while settings
 save or the row-1 marker is not MAIN's. A station opens its detail; Back
 returns to it, and the highlight follows it as new ones arrive. Menu opens
-Settings; Status details is the last Settings row. Beacon Now queues one
+Settings, which includes Status details. Beacon Now queues one
 bounded request without arming, behind the same GPS/channel/voice gates and
 a 30-second minimum since the last completed TX.
 
 Settings (title shows unsaved edits / saving / RAM only) cover callsign/SSID,
-symbol, comment, two path entries, interval (60–3600 s) and TX band; RX
-stays on A and frequency on 144.390 MHz. Distances follow the radio's
+symbol, comment, two path entries and interval (60–3600 s). The saved
+legacy band bit has no role in routing. Distances follow the radio's
 Menu > Units > Altitude/Distance (stock setting 173, byte `138FB`: 0 m/km,
 1 ft/mi; head label index + 146 = MAIN setting id). 1.63–1.64 had a Distance
 row of their own (preference `band` bit 1, record byte 76), now unused. Apply requires disarmed, idle and fault-free; Save & apply stops RX
@@ -207,9 +209,9 @@ else leaves the stock screen. Two lists exist:
 
 - **Home** (`ADL_SCREEN_HOME`): written each 250 ms while home is dual-watch
   (class 3/4, `+0x68` bit 6, no overlay, depth 0), the service is up and the
-  configured APRS band is within ±200 Hz of 144.390. It covers that band's
-  half (A: x 0–158, B: x 160–319) between y 19 and 107. Untuned on home clears
-  it; off home MAIN never writes the region.
+  APRS session is active. It covers that side's
+  half (A: x 0–158, B: x 160–319) between y 19 and 107. On exit MAIN clears
+  the home list. The panel owns the region while visible.
 - **Panel** (`ADL_SCREEN_PANEL`): our tagged Version page. Editor and detail
   pages reproduce the 1.25 head painter pixel for pixel; lists use five 17 px
   rows (1.63), the main page adds its buttons (1.64) and About is its own
@@ -228,7 +230,8 @@ APRS band removes the side instead (F3 `APRS!`).
 Touch: on the APRS half, the stock head sends class 3/4 with codes
 `06 23 24 25 26 27 2D` (right) or `0C 0D 0E 0F 10 1C` (left)
 (`tools/headsim/home_drill.py --touch`). MAIN claims those press and hold
-events and opens the APRS page, except while the warning bar shows. The side
+events on the focused half and opens Last Heard. A warning or lack of
+focus leaves the touch to stock. The side
 and the claim both require head 1.26+ (`12[6-9]000` at `12038`); with an
 older head home stays fully stock. Top chips and soft keys stay stock.
 

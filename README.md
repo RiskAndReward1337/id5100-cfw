@@ -27,6 +27,15 @@ it is unpacked, never run. Install with the native Linux installer, no Wine.
 No Icom updater, firmware image, raw updater capture or personal radio dump is
 distributed here.
 
+## Phone and Wi-Fi bridge (experimental)
+
+A Seeed XIAO ESP32-C5 wired to the MAIN debug pads forwards received APRS
+frames to APRSdroid as a Bluetooth LE KISS TNC. It also joins home Wi-Fi
+with a live map and heard list, and its firmware updates over Wi-Fi. It is
+receive-only. See [hardware/xiao-kiss](hardware/xiao-kiss/README.md). Read the
+[back-power caveat](notes/APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault)
+before wiring one permanently.
+
 ## Demo
 
 Recorded on the bench with MAIN 1.68-E00 and head 1.27-000.
@@ -43,7 +52,18 @@ Recorded on the bench with MAIN 1.68-E00 and head 1.27-000.
 
 ![Version page and About](notes/assets/aprs-about.gif)
 
-## What works
+## MAIN 1.80
+
+In dual watch, press **F-3 → APRS** on either focused FM side. Its dial
+cycles three channels. Tap the focused APRS half for Last Heard, AUTO and
+BEACON. Press APRS again to return to your repeater. The other dial keeps
+working normally. [Testing steps](docs/TESTING-1.80.md) cover both sides
+and [channel banks](notes/APRS-DIAL.md#optional-channel-bank) explain how
+to compile a custom receive list. Head 1.27 stays installed. MAIN 1.80
+booted on the attached radio. The new controls and RF paths still need
+bench testing.
+
+## Earlier builds
 
 - 1200-baud APRS TX and RX on 144.390 MHz (RX on VFO A), no external TNC.
 - Beacons from live GPS: one pending beacon waits for a clear channel and is

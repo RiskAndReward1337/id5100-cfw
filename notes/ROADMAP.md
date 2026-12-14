@@ -81,8 +81,37 @@ Tools: `target/modules/hangtest` and `tools/hang_bench.py` (receipts in
 - [ ] Page drops to home on an automatic burst. Confirm the stock pop with
       a UIV1/depth capture around one dummy-load Beacon Now, then keep or
       restore the view across our own burst (not after Back). Deferred by owner.
-- [ ] TX on the configured band without moving VFO focus
+- [ ] TX on the APRS side while the stock selector points elsewhere
       ([band control](APRS-SERVICE.md)); separate research and bench item.
+
+### MAIN 1.80 hardware checks
+
+Use the [receive-only bench checklist](../docs/TESTING-1.80.md) for the
+dial, restoration, Radar and menu checks. Repeat the no-write QUICK
+recovery drill after install because the dial hook site changed.
+
+- [ ] Compare private label matches against actual memory IDs and duplicate
+      frequencies. Check Radar view, track-up direction and
+      local RSSI on a disarmed drive. Validate the stock right-hand zones.
+- [ ] Raw coordinate selection needs head work. The current head supplies
+      zone codes only. Keep 9600 TX out of the radio until the analog route,
+      levels and timing are qualified separately.
+
+- [ ] Bench [radio pages](DRIVING-PAGES.md) disarmed. Verify both bands'
+      RSSI and frequency during manual tuning and memory scan, compare peak
+      and busy evidence, check Back and receiver backlog.
+- [ ] Validate live directory ranges and received weather before truck use.
+
+- [ ] Bench, disarmed, verify [Radar and PNW receive profiles](APRS-RADAR.md),
+      both dials, detail and Back, tune mismatch and return to Bell 202.
+- [ ] Measure samples, overruns and real 9600 CRCs on each alternate with
+      independent receive evidence. Confirm stock voice operation.
+- [ ] Qualify temporary A and B tuning on the bench. Check both directions
+      through all three frequencies, decoder agreement, no memory changes,
+      exit and stock takeover. Verify RF separately from RAM feedback.
+- [ ] Verify stock AD0 coexistence, squelch and CRC-good reception on B.
+      Check move confirmation, restoration before transfer and cancellation
+      of queued requests. Keep TX tests separate from receive acceptance.
 
 ## D. Qualify and release
 
@@ -134,10 +163,28 @@ Receive only; no TX authorization involved. [ACARS](ACARS.md)
    on-radio SD log would need stock's file-job queue ([SD-FAT](SD-FAT.md)).
 5. Own-packet-heard feedback, clearer data-band and mute controls; then
    messages, ACK/retry, QSY and KISS. [Comparison](APRS-UI.md#feature-comparison)
-6. Phone link: an ESP32 on the DATA jack as a BLE KISS bridge, RX-only first.
-   Needs debug/KISS sharing on SCI5 and, for TX, validation and rate limits
-   on phone-supplied frames. The UT-133 socket's UART is MAIN SCI6, not the
-   head: an ESP32 board there is designed in
+6. Phone link. [ID5100RX](../hardware/xiao-kiss/README.md) delivers live RF
+   frames to APRSdroid over BLE KISS. It also serves a Wi-Fi map and heard list,
+   and the XIAO updates over Wi-Fi with rollback ([STATUS](STATUS.md)). Phone
+   TX stays disabled pending separate validation and rate limits. In order:
+   1. [ ] Protect D6→CP326 with a series resistor and diode, or power the
+      XIAO from a switched radio rail. Back-power caused the
+      [RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
+   2. [ ] `aprsrx`: stop leftover sampler hardware even with
+      `sampler_active` clear, with a host MMIO test. Platform: clear
+      `MOD_PTR` on reset.
+   3. [ ] Remote radio development. Option A: ser2net on a small box
+      holding the RTS05, with `socket://` support in `dbg.Port`.
+      Option B: a MAIN build with a debug transport on SCI4 and a
+      resident KISS forwarder. MAIN flashing stays on the DATA jack either
+      way. Owner decision pending.
+   4. [ ] APRSdroid `ble-uart-profiles`: null-pointer crash in
+      `BluetoothLETnc.scala:342` when a beacon fires before the link is up.
+   5. [ ] Soak test and closed-case range test.
+
+   The external [DATA jack alternative](ESP32-BLE.md) needs debug/KISS
+   sharing on SCI5. The UT-133 socket's UART is MAIN SCI6, not the head.
+   An ESP32 board for that socket is designed in
    [hardware/ut133-esp32](../hardware/ut133-esp32/README.md) (conjecture).
 
 Out of scope: replacing stock MAIN firmware. The RF chain, per-unit

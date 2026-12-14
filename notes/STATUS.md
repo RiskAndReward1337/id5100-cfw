@@ -4,9 +4,274 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
-## Current checkpoint
+**Internal UART, 2026-12-13.** The [XIAO ESP32-C5 wired test](HARDWARE.md#xiao-esp32-c5-wired-test)
+passed both directions at 9600 8N1 in RAM. After a byte-order error and
+radio restart, MAIN received A5 36 43 35 from D6. Idle checks passed.
 
-The **truck radio** runs **MAIN 1.68-E00 with head CONTROLLER 1.27-000** (MENU >
+**BLE KISS bench build.** [ID5100RX](../hardware/xiao-kiss/README.md)
+compiled for XIAO C5 and NI7O4 RAM. Host framing and simulated SCI4
+checks passed. The XIAO image is flashed and verified, and the phone
+connects over BLE. The NI7O4 module is RAM-only at `1D000`. At 17:14
+APRSdroid (`ble-uart-profiles` build) received a live RF frame over BLE
+LE SC: `K1NOT-10>APGRWO,K1RPN-10*,JUPITR*,WIDE2:!R6CVR/T{m#...`. The
+radio side had forwarded 13 frames with 0 lost. Still open: a sustained
+soak, closed-case range, and APRSdroid's null-pointer crash on beacon
+send when no link is up (`BluetoothLETnc.scala:342`).
+
+**XIAO Wi-Fi and OTA, 2026-12-13.** The XIAO runs BLE KISS together with
+a station on the home Wi-Fi (`192.168.1.40`), a web map and heard list,
+and token-gated OTA with rollback. USB was used once to install the new
+partition layout. The first OTA (`ota_0` to `ota_1`) took 40 s, and BLE
+and frames resumed. See the [XIAO README](../hardware/xiao-kiss/README.md#wi-fi-web-ui-and-ota).
+Radio-side debugging and module loads still require the RTS05 cable.
+
+**Open bug: RX_FAULT latch, 2026-12-13.** APRS entry refuses on both
+sides with `Need idle FM VFO or MR`, and a DC power pull doesn't clear
+it. A restart left the sampler's DMA enabled with `sampler_active`
+clear, so `rx_set(0)` can never confirm a stop. Confirmed cause: the
+XIAO back-powers the MCU through D6→CP326. Recover by removing XIAO and
+radio power together; the firmware and hardware fixes are still open. Evidence, mechanism and
+fixes: [APRS-RX](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
+
+## MAIN 1.82-E00 installed · head 1.27-000 unchanged
+
+The 1.80 remote entry round trip passed with the same 276-byte utility
+and 32-byte debug transfers. The live listener reported 1.80-E00 /
+1.01-E00 / 1.27-000 / 1.14-000. The native updater selected MAIN only,
+sent zero protected blocks and received acknowledgments for 3,611 frames
+and checksum `6B95`. NI7O4 returned on 1.82-E00 with head 1.27-000,
+RUN1 rev 4, APRS off, disarmed and no RX or TX fault. Station settings
+matched. Readback compared 24,064 bytes before a timeout at `FFFD2AF0`.
+Receipts are in `work/back-182/install/`. Physical Back behavior and
+the power-on QUICK recovery drill remain unverified.
+
+## Previous MAIN 1.80-E00 installation
+
+[Native APRS](APRS-DIAL.md) now occupies the focused side of dual-watch
+Home. One side at a time. F3 toggles the mode and the owning dial changes
+channels. The other dial stays stock. AUTO and BEACON follow the confirmed
+owner on the built-in 144.390 channel. They wait for stock TX selection
+when focus is elsewhere. The two 9600 channels and optional imported banks
+are receive only. A channel change or exit cancels pending requests and
+disarms AUTO. See the [bench checklist](../docs/TESTING-1.80.md).
+
+**Installed radio.** The RTS05 radio was running 1.73-E00 with AUTO
+armed at install time. Disarmed it before entry and confirmed idle, no
+queued beacon and no active RAM module. The 1.73 and 1.71 startup gate,
+listener, runner layout and 276-byte RAM utility matched. A non-writing
+remote entry cycle verified the installed versions and returned to NI7O4.
+The live listener reported 1.73-E00 / 1.01-E00 / 1.27-000 / 1.14-000.
+The native updater selected MAIN only, acknowledged 3,611 frames and
+checksum `5CE7`, and sent zero protected blocks.
+
+After reboot NI7O4 returned with MAIN 1.80-E00, head 1.27-000, RUN1
+revision 4 and APRS session revision 1. Boot was idle and disarmed,
+APRS off, no owner, zero queued requests and no RX or TX faults.
+The live dial hook sample at `FFF3B6E4` matched the unpacked image.
+Readback matched 86,272 sampled MAIN bytes. At 299 seconds the operator
+had APRS running on A, channel 1, 1200 baud. The receiver reported two
+frames, zero overruns and no faults. AUTO remained off and TX frames zero.
+Reported station settings matched. The former TX and RX band fields
+now report no side until APRS starts. Receipts are in
+`work/native-180/install/`.
+
+**Build.** Isolated source snapshot in `work/native-180/` based on
+`63cb64c781dcf84ba49cdd3d6446decb37f5a6e7` plus working changes.
+RX GCC 15.2.0, binutils 2.44, persistent settings, APRS head panel,
+native dial, default channels, 716 repeater and 122 memory labels.
+The private include hashes match 1.73. A clean build under
+`work/native-recheck/` matched the updater byte for byte.
+
+- Updater `work/native-180/work/patcher/platform-integrated-1.80.exe`
+  SHA-256 `11343044ce3efc0c3da1b4c37b8217771dcf9f642917c83c270e282f59139ab4`.
+- Unpacked MAIN SHA-256
+  `503f3c060ffbebe9223c7a7449a6d64e6272945bb89930c70ca6e34792ae124f`.
+- Independent audit passed six hooks including the new dial hook, API
+  targets, RUN1 revision 4, unchanged scheduler, protected tail and other
+  CPU images. Payload 78,132 bytes. RX RAM 4,040 of 4,096 bytes. Offline
+  selection against 1.73 / 1.01 / 1.27 / 1.14 chose MAIN only, zero
+  protected blocks. A separate two-row custom bank compiled and audited.
+
+**Host checks.** Platform, modules, core, UI and service passed with
+leak detection disabled. Python and wire tests passed 310, skipped 20.
+The head 1.27 simulator checked 11 panels and six home views including
+A/B, UHF and move prompts. The opposite half matched stock and damaged
+records fell back to stock. Full 1.73 display RAM replay passed for two
+CRC-valid captures, including a QUICK overlay and the dual-memory screen.
+All six candidate home lists passed over both captures. The unmodified
+second read had a mismatched CRC and fell back to stock. A fresh complete
+read passed. Simulated previews are in `work/native-180/replay3/`.
+See [display replay](APRS-DIAL.md#display-replay) for conditions.
+
+**Known issue on 1.80.** The owner saw Back from Last Heard
+restore the original repeater on A. A host test reproduces the failure
+when the screen stack reaches Home before the dual-watch display flag
+returns. The 1.82 change keeps display readiness separate from the
+radio mode. Both sides retain the session in the regression test.
+
+**Back fix, 1.82-E00.** Same source base, RX toolchain,
+private inputs and configuration as 1.80 with the Back fix. The separate
+1.81 trigger was used for the private bank test. In `work/back-182/`,
+UI, platform, modules, service, core and head simulation passed. Python
+and wire suites passed 311 with 20 skips. Independent audit confirmed
+six hooks, unchanged protected and companion images, 78,096 payload bytes
+and 4,040 RX RAM bytes. Dry run selected MAIN only against 1.80.
+Updater SHA-256 `bc44e06100a617ebb87cdc085c0c5e2b33df98c241243a82be40629de8f03c1d`.
+MAIN SHA-256 `6ace7750617cef36bd47de15b37496b7e6c99754ae3851b8e328a60322ed1774`.
+See the installation evidence above.
+
+**Pending on hardware.** Check physical dial isolation, temporary FM
+tuning and restoration on both sides, B ADC sharing and CRC-good reception,
+9600 decoding and voice coexistence. The new hook requires the no-write
+QUICK drill after installation. TX remains unqualified on this build.
+There is no background TX selector override or live codeplug bank import.
+
+## Previous MAIN 1.73-E00 installation
+
+Removed Waterfall, its sampler, Truck, Driving options and the replacement
+home layouts. Dual watch keeps the APRS side. Radar view now toggles
+North up / Track up directly. [Channel mode](APRS-RADAR.md) from 1.72
+still needs live tuning and restoration checks. The controller remains 1.27-000.
+No head update, settings write or TX test.
+
+Isolated snapshot `work/trim-173/` from
+`215641a15d439a7291256ab753eeff4c53d04263` plus working changes.
+RX GCC 15.2.0 / binutils 2.44, persistent settings, APRS head panel and
+unchanged private 716 repeater / 122 memory label inputs.
+Updater `work/trim-173/work/patcher/platform-integrated-1.73.exe`
+SHA-256 `9dd22bc6c579cc0322981c4f546aa12ca8b5ffa968421f50e8c109e9990f0edd`.
+MAIN SHA-256 `b05edf2980a5ba05ced8aed465aa2a052f1546fa17b3f90afd4ffce545e10392`.
+UI and service checks passed with leak detection disabled. Head 1.27
+simulation passed 11 synthetic panels. Independent audit passed with
+73,980 payload bytes, 4,040/4,096 RX RAM, RUN1 rev 4, five checked hooks,
+stock scheduler, unchanged protected tail and companion images. Offline
+selection against 1.71 / 1.01 / 1.27 / 1.14 chose MAIN only. Platform,
+modules, service and core checks passed. Python and wire suites total
+280 passed, 20 skipped. Clean rebuild in `work/trim-173/install/rebuild-MUPk/`
+matched the updater byte for byte and passed independent audit.
+
+Remote entry from 1.71 with 1.27 head passed a no-flash round trip
+with an isolated head-aware check. A RAM upload acknowledgement timed
+out before writing. The host verified the entire 276-byte utility at
+1E400 in 32-byte reads before calling it. Live listener reported
+1.71-E00 / 1.01-E00 / 1.27-000 / 1.14-000. The native installer selected
+MAIN only, 3,594 frames and sum 7469 acknowledged, zero protected blocks.
+NI7O4 returned with 1.73-E00, RUN1 revision 4, disarmed, no faults
+and matching APRS settings. Readback matched 81,664 sampled bytes.
+At 270 s TX remained disarmed with zero frames or pending requests, no
+RX/TX faults or overruns, GPS invalid and RX idle. Head rechecked 127000.
+Home showed A at 440.800 FM with boot profile 0 (144.390). No channel
+change attempted. Logs in `work/trim-173/install/`.
+Remote update entry from 1.73 itself remains untested.
+
+## MAIN 1.72-E00 previous offline build
+
+At the time of this build the radio ran MAIN 1.71-E00 with head 1.27-000.
+Live 1.71 diagnosis saw A at 144.390, GPS valid, 34 cumulative frames
+and an empty Last Heard table. A separate read showed decoder index 1
+(144.350). Later, A and the decoder both reported channel 3 (440.800).
+The first combination inhibits reception. The observations were sequential.
+
+[APRS channel mode and Radar](APRS-RADAR.md) use the existing head.
+No 1.72 installation or active tuning test yet. Stock tuning, rollback,
+physical dial ownership and actual reception across band changes need
+bench confirmation before promotion. No TX or settings writes performed.
+
+Isolated snapshot `work/dial-172/`, base
+`215641a15d439a7291256ab753eeff4c53d04263` plus local changes.
+RX GCC 15.2.0 / binutils 2.44, persistent settings and head panel,
+same 716 repeaters and 122 labels as 1.71 with matching include hashes.
+Updater `work/dial-172/work/patcher/platform-integrated-1.72.exe`
+SHA-256 `d67808e795af8b64aab9da1f670c82fbe97a7a5275b6eb08633146cb927d47d7`.
+MAIN SHA-256 `26623bb7e6e7b6057cdb655ed999f91deee367b29abaf0ea1c97094f9b6d39ed`.
+Independent audit passed with 77,516 payload bytes, 4,076/4,096 RX RAM,
+RUN1 rev 4, five hooks checked, stock scheduler, unchanged protected tail
+and companion images. Offline MAIN selection from 1.71 / 1.01 / 1.27 /
+1.14. Platform, modules, core, service and UI passed. Python 280 passed,
+20 skipped across both suites. UI rerun after final edits. Head 1.27
+simulation passed 15 synthetic panels including channel 3 and radar zoom.
+Logs and synthetic previews in the snapshot.
+
+## MAIN 1.71 recovery and installation
+
+Before writing, the attached radio replied NI7O4,
+disarmed and fault-free. The live listener reported 1.68-E00 / 1.01-E00 /
+1.27-000 / 1.14-000. The native writer selected MAIN only, then exited
+with status 143 after logging 512 verified frames. No closing checksum or
+reboot receipt. Identity probes got no reply before power cycling. The same cable then
+returned the resident server's placeholder identity. A fresh native MAIN
+write from that server acknowledged all 3,601 frames and checksum 6970.
+Zero protected blocks sent. NI7O4 returned with MAIN 1.71-E00 and head
+1.27-000, RUN1 revision 4, disarmed and fault-free. Readback matched
+83,456 bytes including every block changed from stock. At 270 s, GPS
+valid, RX 12 frames with zero overruns, TX disarmed with zero frames
+and nothing pending, both faults zero, APRS settings unchanged. Receipts
+in `work/drive-171/install/`. The cable identifies neither bench nor truck.
+
+**MAIN 1.71-E00**, existing head 1.27. [Driving pages](DRIVING-PAGES.md)
+and [radar](APRS-RADAR.md) cover controls, history and remaining limits.
+Isolated source snapshot at `work/drive-171/`, base
+`215641a15d439a7291256ab753eeff4c53d04263` plus working changes.
+RX GCC 15.2.0 / binutils 2.44, persistent settings and APRS head panel.
+Owner inputs compiled to 716 WA/OR repeater entries (2022 export) and
+122 distinct receive frequency labels. SHA-256 of generated files
+`pnw_records.inc` = `37f1d6737ca33f44290c6cc228b86307f34cb1b29085acf5319d8b58a41741bc`,
+`memory_names.inc` = `2acc59f2f350fa5f9814f75afe02f71c89f22a8f81e9968ff72657fcbd8e66fb`.
+Updater `work/drive-171/work/patcher/platform-integrated-1.71.exe`
+SHA-256 `53ce94790fa8192e4450e9adbe9cd5c889a461734e29e8f559b695211492e7c6`.
+Independent unpack audit passed. Protected tail, other CPU images and
+scheduler stock. 75,720-byte payload and 4,056/4,096 receiver bytes.
+Driving state uses 1C940..1CBBF within the existing settings reservation.
+MAIN SHA-256 `a5414f9f349e7a1a1d2a53dfd6ec3ddf8f64efdb8e066a33bba94c5970cb93e2`.
+
+Core, platform, module, UI and service tests passed with leak detection
+disabled. Python 278 passed / 20 skipped plus two separate import tests
+passed. Simulator rendered twelve panels with stock rail and corrupt-data
+fallback, plus Truck home with stock top/bottom and corruption fallback.
+Dire Wolf decoded a generated 9600 baseband fixture with zero bit repair.
+Logs in `work/drive-171/work/`, synthetic previews in `work/drive-preview/`.
+Physical UI, dedicated RF and APRS-IS checks remain open. Alternate channels remain
+RX only. No automatic tuning, stock sweep acquisition or raw touch support.
+
+## Previous offline builds
+
+**MAIN 1.70-E00** includes the 1.69 work and [six driving pages](DRIVING-PAGES.md).
+Isolated working-tree snapshot based on `215641a15d439a7291256ab753eeff4c53d04263`,
+RX GCC 15.2.0 / binutils 2.44, persistent settings, APRS head panel,
+38 private directory records. Generated include SHA-256
+`25a9d54bfbf4be34fc3d3afe74b6344bd5dec2e257242e121a1bf1be63822b65`.
+Updater `work/road-170/work/patcher/platform-integrated-1.70.exe` SHA-256
+`ded3bceeb392e1f9230525758cfc2f31750ab002e53c21f44ef4fab947d28bcb`.
+Independent audit passed, 49,312 payload bytes, 4,056 of 4,096 receiver
+RAM bytes used, stock scheduler, protected tail and other images identical.
+MAIN selection against recorded 1.68-E00 / 1.01-E00 / 1.27-000 / 1.14-000.
+Core, platform, service, module and UI checks passed, ASan leak detection
+disabled under ptrace. Python 278 passed, 20 skipped including wire suite.
+Head 1.27 simulation passed stock rail and corrupt-record fallback on all
+six synthetic blocks. Receipts under `work/road-170/work/`, previews under
+`work/road-preview/`. No fresh identity, flash, live UI, RF or APRS-IS test.
+
+## Previous offline candidate
+
+**MAIN 1.69-E00** with existing head 1.27 adds [Radar and PNW receive
+profiles](APRS-RADAR.md). No radio action. Isolated tree at
+`work/pnw-169/`, based on `215641a15d439a7291256ab753eeff4c53d04263`
+plus working changes. RX GCC 15.2.0 / binutils 2.44, persistent settings
+and APRS head panel. Updater `work/pnw-169/work/patcher/platform-integrated-1.69.exe`
+SHA-256 `d3ae3f4fb39cf118321cce70e8744abbc1118e3533cb9e80819dce85820d1b6b`.
+Independent audit passed, 41,296 payload bytes, 3,872 receiver RAM bytes,
+protected tail and other images identical. MAIN-only selection against
+1.68-E00 / 1.01-E00 / 1.27-000 / 1.14-000, no fresh identity.
+Platform, core, modules, UI and service checks passed. Python 267 passed,
+19 skipped, wire codec 11 passed, one skipped. ASan and UBSan enabled on
+sanitized targets with leak detection disabled due to sandbox ptrace.
+Host G3RUH model recovered 16/16 and rejected two bad FCS frames.
+Head 1.27 simulation with synthetic contacts rendered `work/pnw-169/radar.png`.
+No live UI, sampler, RF or APRS-IS acceptance for this candidate.
+
+## Previous 1.68 checkpoint
+
+The **truck radio** ran **MAIN 1.68-E00 with head CONTROLLER 1.27-000** (MENU >
 APRS, Last Heard page with AUTO/BEACON buttons, About), written over the cable
 on 2026-12-10 from MAIN 1.58 / head 1.25: MAIN 3,455 frames, sampled readback
 46,080 bytes; head 4,129 writes, checksum acknowledged (`work/releases/main-1.68/`
@@ -15,7 +280,7 @@ on 2026-12-10 from MAIN 1.58 / head 1.25: MAIN 3,455 frames, sampled readback
 kept. Not yet run: the QUICK probe drill (1.66 changed screen 1's page-handler
 word) and the setting-editor title check for label row 1.
 
-The bench radio runs **MAIN 1.68-E00 with head CONTROLLER 1.27-000** (same images;
+The bench radio ran **MAIN 1.68-E00 with head CONTROLLER 1.27-000** (same images;
 1.66 then 1.68 MAIN, head 1.27, all with sampled readback; owner saw MENU > APRS
 open Settings). Before that it ran MAIN 1.65-E00 with head 1.26-000 (draw-list
 executor) and NI7O4 debug at 9600 baud, 1.60 and 1.26 written over the cable on

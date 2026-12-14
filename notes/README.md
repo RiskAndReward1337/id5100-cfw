@@ -9,10 +9,12 @@ Older text is in Git history, not an archive folder.
 
 | Component | Note | Still to qualify on hardware |
 |---|---|---|
+| APRS displays | [Radio pages](DRIVING-PAGES.md) | Dial and touch, passive scan observations, weather and activity |
 | Service, clock, pending beacon, status ABI | [APRS-SERVICE](APRS-SERVICE.md) | Voice, mode and overload matrix; dead-man bench test |
 | Transmit path and ABI | [APRS-TX](APRS-TX.md) | Repeatable per-build RF receipts |
 | Receive tap and demodulator | [APRS-RX](APRS-RX.md) | Sustained mixed voice/TX/RX load |
 | Measured GPS | [GPS-LIVE](GPS-LIVE.md) | Loss/recovery and driving |
+| Side ownership, knob, temporary FM and channel banks | [APRS-DIAL](APRS-DIAL.md) | [A/B bench checks](../docs/TESTING-1.80.md) |
 | Screens, controls, Last Heard, module ABI | [APRS-UI](APRS-UI.md) | TX-time screen transition; range/bearing |
 | Settings journal and stock EEPROM map | [SETTINGS-STORAGE](SETTINGS-STORAGE.md) | Other fields, corruption, interrupted writes |
 | Debug link and recovery | [DEBUG-CHANNEL](DEBUG-CHANNEL.md) | Cable/disconnect soak |
@@ -38,7 +40,8 @@ instructions or hardware authorization; current limits come from STATUS.
 |---|---|
 | [FIRMWARE-ARCH](FIRMWARE-ARCH.md) | Ghidra import, peripherals, pins, tasks, TX/GPS/PTT traces |
 | [TARGET-CODE](TARGET-CODE.md) | Caves, word order, calling conventions, linker constraints |
-| [HARDWARE](HARDWARE.md) | CPU and part inventory, MAIN debug pads (CP317–CP327) |
+| [ID5100RX](../hardware/xiao-kiss/README.md) | XIAO BLE KISS build and phone checks |
+| [HARDWARE](HARDWARE.md) | CPU and part inventory, MAIN debug pads (CP317–CP327), [XIAO ESP32-C5 wired test](HARDWARE.md#xiao-esp32-c5-wired-test) |
 | [PATCHER](PATCHER.md) | Manifest roles, validation, active entry point |
 | [MAIN-LINK](MAIN-LINK.md) | MAIN↔head framing, shared store, inbound field map |
 | [SD-FAT](SD-FAT.md) | Task-owned asynchronous file jobs |

@@ -1,0 +1,118 @@
+# APRS home dial and temporary tuning
+
+The 1.80 candidate uses the dial of the active APRS side to select a
+channel on dual-watch Home. APRS reads the raw knob movement after stock
+counter consumption and before the stock frequency or memory change.
+The other knob, menu navigation and power-on recovery follow stock.
+
+## Dial hook
+
+At `FFF39DD6` and `FFF39DDB`, E8 calls `FFF3B603` with band 0 and 1.
+That function reads `12049 + band` and the last consumed value at
+`12005 + band`. It saves the new consumed count, updates the stock
+idle indicators and computes the accelerated delta. At `FFF3B6E5`
+it loads the step count into R1 and calls `FFF3D2F0`. The band is R4,
+the earlier count is R9, and R2–R3 carry the other stock arguments.
+
+`--aprs-native-dial` replaces the final five bytes at `FFF3B6E5`
+with BSR.A and a NOP. The hook checks platform magic, valid band,
+APRS dial owner, Home, screen depth, modal state and dual watch.
+The fallback restores the displaced R1 load and jumps to `FFF3D2F0`.
+The APRS path subtracts R9 from the consumed counter with byte wrap
+and accumulates the signed result in the owner's mailbox. UI tick
+drains the mailbox. The other side retains its stock acceleration and
+memory or VFO actions.
+
+## Tuner
+
+The active stock record starts at `122A1 + 39h × band` and accepts
+the same unaligned longword store used by stock. The UI takes a
+snapshot of its receive frequency, offset, operating mode, memory
+and bank selection, and the flags affected during temporary tuning.
+Tuning changes the frequency and zeroes the offset, duplex and
+tone selections within that record. The masks come from the E8
+instruction listing. `FFF270B0` reads +8 bits 0–3, `FFF451B9`
+reads +12 bits 2–3 for the TX split, and `FFF26F7D` reads +14
+bits 0–3 for tone selection. All other bits remain in place.
+
+The call to `FFF43071(band)` queues stock tuning. Confirmation
+reads the working frequency, receiver feedback at `670 + 20h × band`,
+the two per-band copies at `B20 + 4 × band` and `B2C + 4 × band`,
+and the stock tune flags. Exit restores the captured fields and
+queues the same stock path. The mode and memory indices are used
+as identity checks. The service does not call a stock save routine
+or change a memory record. The UI discards the snapshot if stock
+replaces the working record.
+
+The 1.73 read-only trace showed both sides' idle FM working and
+feedback words in agreement, including A and B in memory mode.
+The new hook executes in a host instruction model using its actual
+assembled opcodes. Cases cover both owners, wrap, saturation and
+stock fallback. Bench acceptance still needs the two physical dials,
+actual receive frequency and codeplug restoration on both sides.
+
+## Runtime state
+
+The 40-byte session at `1C3C8..1C3EF` follows UIV1. It survives page
+navigation and resets on boot. `tools/combined.py status` reads its
+eight-byte prefix on MAIN 1.80 and later.
+
+| Offset | Meaning |
+|---|---|
+| 0 | Layout revision 1 |
+| 1, 2 | Active flag and side (0 A, 1 B) |
+| 3 | Requested channel index, zero-based |
+| 4, 5 | Awaiting tune feedback and restoration phase |
+| 6 | Confirmed owner (0 A, 1 B, 2 none) |
+| 7 | Confirmed profile flags, bit 0 for 9600 and bit 1 for TX capability |
+
+The channel starts at index zero and survives exit in RAM. A matching
+stock memory cannot enter APRS or select a profile. During dial changes
+the UI withdraws the owner, the service cancels queued requests and the
+sampler stops. The dial accumulates further movement during this wait.
+Only a confirmed working record enables the service again. The stock TX
+selector must still agree with the owner. An armed beacon waits if the
+other side holds the selector. No selector override is written.
+
+## Optional channel bank
+
+Use `--aprs-native-dial --aprs-head-panel` on the integrated MAIN builder.
+Omit `--aprs-bank` for the three built-in channels. To supply custom channels,
+add `--aprs-bank /private/path/channels.csv` to that build. This reads a
+normalized UTF-8 CSV at build time. It never reads or writes the live
+codeplug. An export with different columns needs conversion first.
+
+```csv
+Bank Name,Bank Channel,Name,Frequency,Mode,Duplex
+APRS,1,1200 N AMERICA,144.390,FM,
+APRS,2,9600 PUGET VHF,144.350,FM,
+APRS,3,9600 PUGET UHF,440.800,FM,
+```
+
+The importer sorts the APRS bank by optional bank channel. Unnumbered
+entries follow in file order. Names start with the baud rate and a space
+followed by up to 16 printable ASCII characters. Use unique simplex FM
+frequencies in 144–148 or 420–450 MHz. The limit is 32 entries. An absent
+APRS bank leaves the defaults in place. **Every imported row is receive
+only**, even a copy of the 144.390 profile. Only the built-in 1200 profile
+can request a beacon.
+
+## Display replay
+
+Pass a private 1,092-byte dual-watch Home capture from MAIN RAM at
+`0xC94` as `--home-base` to `tools/headsim/adl_drill.py`. The drill
+substitutes only the 256-byte draw list at +340 hex for home fixtures.
+The key labels, stock memory fields, time, focus and any stock overlay
+come from the capture. The APRS side and its AUTO state come from the
+fixture. To replay the exact captured screen, supply the same file as a
+`home-*.blk` fixture. Validate the original ADL CRC before treating a
+multi-request serial read as coherent.
+
+The head publisher at `08031A86` handles a change to byte 4 separately
+from a new display marker at +440 hex. The simulator seeds the previous
+visible byte 4 and the preceding marker so the captured frame takes the
+normal full-copy path. Every byte of the submitted block still passes
+through the stock serial parser. Unicorn 2.1.4 failed with an invalid
+instruction at `0807D0B0` on the QUICK overlay even with the stock head.
+The same code and capture passed under Unicorn 2.1.3 in an isolated
+environment. No change to the head image was required.

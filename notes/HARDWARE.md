@@ -98,11 +98,120 @@ on the **top edge of the top side**, beside connector `J400`.
 | CP326 | TCK | B2 **P05** | **RxD4**, IRQ13-A, TMO3 |
 | CP327 | to the R902/R909 common rail (likely VCC) | — | **measure before use** |
 
-R902 and R909 are 10 kΩ networks on TDI/TMS/TDO/TRST/TCK/EMLE/MD0/MD1. The
-p.54 crop doesn't settle which of them pull up and which pull down, so meter
-each pad at idle. The ball/port data is from `work/docs/rx610-pins.tsv`, and
+R902 and R909 are 10 kΩ networks on TDI/TMS/TDO/TRST/TCK/EMLE/MD0/MD1. The full
+p.54 drawing shows CP318 pulled down and CP322/CP326 pulled up to CP327.
+Verify against the board with the [pad checklist](SCI4-PAD-CHECKS.md). The ball/port data is from `work/docs/rx610-pins.tsv`, and
 the pad↔net order is read off the drawing, not the extracted text (which
 scrambles it).
+
+**Owner meter check, 2026-12-13.** CP317 measured 0 Ω to ground and
+CP318 measured 10 kΩ. CP327, CP322 and CP326 showed no reading to ground.
+Both signal-to-CP327 checks matched the expected pull-ups. The owner
+reported all five idle voltages matched the worksheet. Exact voltages,
+meter range and board revision were not recorded. This supports the
+expected idle bias. See the wired test below for UART results. Power sequencing and an internal ESP supply remain unverified.
+
+**Live idle check on MAIN 1.82, no internal wiring.** NI7O4 answered,
+AUTO disarmed. MSTPCRB FFFF7F09 has bit 27 set (SCI4 stopped).
+P0.DDR and P0.ICR were 00. The TMR2/3 unit was powered but TMR3
+TCR, TCSR and TCCR were 00. ISELR231/232 were 00 and IER1C/1D
+were 0C/0C, so RXI4 and TXI4 enables were clear. DTCVBR and DTCST
+were zero. These are idle snapshots only. No pins or peripherals were
+reconfigured during this idle check.
+
+### XIAO ESP32-C5 wired test
+
+On 2026-12-13, MAIN 1.82-E00 sent one eight-byte pattern to a Seeed XIAO
+ESP32-C5 (ESP32-C5HR8 rev 1.0). Both boards were powered separately.
+USB-C powered the XIAO and carried its USB Serial/JTAG console. CP327
+was unused. The owner confirmed all three connections.
+
+| MAIN | XIAO | Evidence |
+|---|---|---|
+| CP317 GND | GND | Common ground, meter check above |
+| CP322 P04 TxD4 | D7 GPIO12 UART1 RX | Exact bytes received at 9600 8N1 |
+| CP326 P05 RxD4 | D6 GPIO11 | Four-byte reply verified below |
+
+The RAM listener disabled GPIO11 and floated both signal pins with D7
+configured as UART1 RX. This applies after app startup. GPIO11 can carry
+UART0 boot output during reset. MAIN P05 was an input at the idle check.
+Do not infer isolation or safe operation with either board unpowered.
+
+**Loading the listener.** A host esptool custom reset sequence overrode
+USB reset. Normal boot (0x18) and a no-reset attempt yielded no connection.
+The successful run used esptool 5.7.0 with a process-local configuration
+containing only `[esptool]`. From the private `work/sci4-review/` directory
+with ESP-IDF 6.1 active, verify the XIAO port and exclusive access first.
+
+```sh
+ESPTOOL_CFGFILE="$PWD/local.cfg" esptool --chip esp32c5 --port /dev/ttyACM0 \
+  --before usb-reset --connect-attempts 3 --no-stub --after no-reset \
+  load-ram listen/build/listen.bin
+```
+
+**One-shot result.** The listener first reported idle high. With AUTO
+disarmed and no active RAM module, the host uploaded and read back the
+384-byte utility at 0x1E400 over RTS05. One call enabled SCI4 briefly
+(BRR 159), sent the pattern, disabled the transmitter, restored BRR
+and stopped SCI4. The console and debug replies were:
+
+```text
+D7=1 n=0
+c0001E40000000000
+D7=1 n=8 55 AA 49 44 35 31 30 30
+pNI7O4
+```
+
+The payload was 55 AA followed by ASCII ID5100. Post-checks matched
+the initial version, zero module pointer and 0x1C318 word, MSTPCRB
+FFFF7F09, P0.DDR/ICR 00/00 and bytes 00/0C at 0x871E8/0x8721D.
+No RF, flash or EEPROM writes. Neither RAM program persists across a
+real reset. However, with the XIAO powered, a radio DC pull kept RAM and
+peripheral state byte for byte. D6 back-powers the MCU through the
+CP326 pull-up (confirmed). See [the RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
+This test covered one burst only. Sustained traffic, BLE,
+KISS and phone messaging remain untested.
+
+Private bench artifacts (SHA-256, relative to the directory above):
+
+```text
+7d2e714c9e73b823badee9ee69ba2760d7773aef8e220e4a9c223b950ac13676  pattern.bin
+34723457efc96eab1732d348df836fd4c6bfc6e05e94488f72dd9e98fa8ac5dd  listen/build/listen.bin
+```
+
+### SCI4 return test on MAIN 1.82-E00
+
+The first reverse test froze the display and stopped debug replies before
+the XIAO reported a trigger. The utility had been extracted with plain
+`objcopy -O binary`, reversing instruction bytes within each four-byte
+word relative to the working RX610 format. Upload readback alone cannot
+detect this error. Use the module Makefile's `-I elf32-rx-be-ns -O binary`.
+For this contiguous 448-byte utility the corrected file matched the raw
+ELF load bytes at offset 0x400. The failed attempt provides no D6 evidence.
+
+After the owner power-cycled the radio, NI7O4 and idle checks passed.
+On 2026-12-13 the corrected RAM utility sent 5A to D7 at 9600 8N1.
+The XIAO replied once on D6 and disabled its output. MAIN enabled P05
+input via P0.ICR bit 5 and polled SCI4. It returned the four received
+bytes directly as a word, without passing them to any command handler.
+
+```text
+XIAO  D7=5A D6 n=4 rc=0 off
+MAIN  c0001E400A5364335
+ping  pNI7O4
+```
+
+The reply matched A5 36 43 35 exactly. MAIN passed the same idle checks
+afterward, including disarmed state, stopped SCI4 and P0.DDR/ICR both
+zero. No RF test or flash operation was performed. Short exchanges are
+verified in both directions. Sustained operation remains untested.
+
+Private RAM image SHA-256 values (RX GCC 15.2.0 and ESP-IDF 6.1):
+
+```text
+345b8cebfaaa81494eb513f34aefdd4cc158d7f7576e69ab81f841364b837414  reverse.ns
+f2a87b21a0ce52fc260443a504f430552cace388c6f8b5a3f2e54074d876c40b  reply/build/listen.bin
+```
 
 ### Option 1: SCI4 on the same pads (EMLE low, the normal state)
 
@@ -112,8 +221,9 @@ stock never touches**: no SCI4 register references in `M_app` (FIRMWARE-ARCH
 `fff43c85`, `fff43e50`), so P03–P05 stay inputs and are never driven. An ESP32
 on CP322 (TxD4, radio → ESP), CP326 (RxD4, ESP → radio) and CP317 (GND) gets a
 hardware UART that shares nothing with the jack, the head link or the
-Bluetooth SCI. Use 3.3 V logic, with ~1 kΩ in series on each line so an
-unpowered ESP32 can't clamp or back-power the pins.
+Bluetooth SCI. Verify logic levels and power sequencing first. A proposed
+1 kΩ series resistor limits current but cannot guarantee isolation when either
+side is unpowered.
 
 **Servicing it without a flash.** SCI4's vectors are in the flash vector table
 and point at the default stub, so there's no ISR. Polling from the module tick
@@ -175,12 +285,12 @@ whether a MAIN-only reset behaves like a power cycle for our pool (it should:
 `plat_entry` clears the header on every reset). Bench-test it on a dummy load
 before relying on it. It does not replace QUICK+power for the updater.
 
-### Bench checks (in order, nothing transmits)
+### Bench checks (no RF)
 
 1. Radio off: meter CP317 = GND, then each pad's resistance to GND and to
    CP327. Radio on: CP327 voltage (expect 3.3 V); CP318 low; CP322/CP326 idle
    levels.
 2. Live: `dbg.py peek 0x80014 4` (MSTPCRB), `peek 0x8C000 1` (P0.DDR),
    `peek 0x87404 4` (DTCVBR = 0?), `peek 0x8740C 1` (DTCST = 0?).
-3. RAM module: clear MSTPB27, set SCI4 to 9600 8N1, poll-echo a byte with the
-   ESP32. Then DTC repeat-mode RX, then the `dbg_feed` bridge.
+3. Both directions passed short bursts. Keep received bytes isolated from
+   command handlers. Assess buffering separately for sustained traffic.
