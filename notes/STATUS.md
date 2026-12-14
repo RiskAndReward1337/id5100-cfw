@@ -13,8 +13,18 @@ skipped. link2 is loaded quiet. XIAO `ad342f9` (phone messaging built in)
 and APRSdroid `7922e18` are installed. BLE failed to establish until the
 XIAO's external antenna was connected: the Pixel heard advertisements but
 logged `GATT_CONN_FAILED_ESTABLISHMENT`. With the antenna, Wi-Fi RSSI went
-from -77 to -37 dBm. The first RF message is pending: see
-[TESTING-1.84](../docs/TESTING-1.84.md) step 6.
+from -77 to -37 dBm.
+
+**First phone message on air, 2026-12-14 09:01.** This was a live antenna
+test with the owner's go-ahead, so authorization was revoked right after
+the transmission. Two APRSdroid "send position once" beacons were refused
+by the XIAO as not messages (`not_message`), and nothing keyed. Then the
+message "Test" to NI7O-9 went through queued → offered → accepted → sent,
+in about 1 s after `M`: one runner frame, no fault, tokens 3 → 2. `D`
+followed immediately, so APRSdroid's retries could not key the radio. No
+digipeated copy appeared in the XIAO's 128-frame ring, and the radio cannot
+hear its own transmission. Independent decode (aprs.fi or Dire Wolf) and an
+ACK round trip with a second station remain open.
 
 **Duplex link, 2026-12-14.** MAIN 1.83 with the [link1 RAM module](LINK.md#link1-ram-build--duplex-status)
 and XIAO link1-01 (OTA slot 1, valid) exchanged 18 acknowledged status
