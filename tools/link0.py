@@ -32,6 +32,7 @@ import dbg  # noqa: E402
 
 BASE = 0x1D000
 SHADOW, SHADOW_END = 0x1E000, 0x1E444
+LINK4_LIMIT = 0x1E448   # link4 keeps no shadow; its transmit buffer starts here
 # I/O registers read little-endian byte-wise: MSTPCRB bit 27 (SCI4) is bit 3 of 0x80017.
 MSTPB_SCI4_BYTE, MSTPB_SCI4_BIT = 0x80017, 0x08
 SCI4_SCR = 0x88262
@@ -191,11 +192,17 @@ def symbol(elf: Path, name: str) -> int | None:
     return None
 
 
+def image_limit(path: Path) -> int:
+    """End of the room an image may use: link4 (DTC vector symbol) has no shadow."""
+    return LINK4_LIMIT if symbol(path.with_suffix(".elf"), "_dtc_vector_txi4") else SHADOW
+
+
 def load(p: dbg.Port, path: Path) -> None:
     image = path.read_bytes()
     page, tick = dbg.check_module(image, BASE, p.layout)
-    if BASE + len(image) > SHADOW:
-        raise SystemExit("image overlaps the display shadow at 0x1E000")
+    limit = image_limit(path)
+    if BASE + len(image) > limit:
+        raise SystemExit(f"image ends at 0x{BASE + len(image):x}, past 0x{limit:x}")
     idle_checks(p, image=path)
     unload(p, path)
     idle_checks(p, want_ptr=False)
@@ -321,7 +328,7 @@ def set_mode(p: dbg.Port, image: Path, mode: str) -> None:
     if not matches_link1(p, image):
         raise SystemExit("installed module differs from --image")
     addr = symbol(image.with_suffix(".elf"), "_link_mode")
-    if not addr or not BASE + 16 <= addr < min(SHADOW, BASE + image.stat().st_size):
+    if not addr or not BASE + 16 <= addr < min(image_limit(image), BASE + image.stat().st_size):
         raise SystemExit("no valid mode selector in this build")
     dbg.write_pool(p, addr, bytes([MODES[mode]]))
     time.sleep(0.8 if mode == "probe" else 0.1)
