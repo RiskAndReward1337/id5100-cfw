@@ -171,6 +171,12 @@ static void reply_to_main(const struct link_rx *r) {
     if (last && now - last < 500000) return;
     last = now;
     uint8_t wire[MAX_WIRE];
+    /* Remote head input first: it is the latency-sensitive one. */
+    unsigned in = web_rin_offer(wire, r->challenge, ms_now());
+    if (in) {
+        send_to_main(wire, in, 2500);
+        return;
+    }
     struct pout_entry *e = PHONE_MSG_TX ? pout_next(&outbox, ms_now()) : 0;
     if (e) {
         unsigned n = pout_offer(wire, r->challenge, &outbox, e, ms_now());
@@ -275,6 +281,10 @@ void app_main(void) {
                 break;
             case LINK_EV_POLL:
                 reply_to_main(&link);
+                break;
+            case LINK_EV_INPUT_RESULT:
+                web_rin_result(link.in_id, link.in_result);
+                printf("remote input %u -> %u\n", link.in_id, link.in_result);
                 break;
             case LINK_EV_MSG_RESULT:
                 pout_result(&outbox, link.msg_req_id, link.msg_state, link.msg_result, ms_now());

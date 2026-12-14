@@ -118,3 +118,7 @@ $(BUILD)/link0.elf: link0/link0.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/fr
 
 $(BUILD)/link1.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
 	$(CC) $(CFLAGS) -DLINK_DUPLEX $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link1.map $< -o $@
+
+# Remote head input from the web page (notes/LINK.md "Remote head input"): link2 plus input.
+$(BUILD)/link3.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
+	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link3.map $< -o $@

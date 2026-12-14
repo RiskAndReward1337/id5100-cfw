@@ -45,6 +45,25 @@ Unicorn (about 40 ms), and posts the 5,120-byte framebuffer to `/api/head/fb`.
 The web page draws that buffer. The renderer needs the private head image
 matching the installed head (1.27 by default).
 
+`tools/headsim/record.py` reads that same endpoint at 25 Hz and writes a GIF
+with the recorded timing (`--clip aprs-side`), drives the radio with
+taps/keys through the XIAO and head event presses over RTS05 (`--press`), and
+captures the web page itself over Chrome's `--remote-debugging-pipe`
+(`--page`, optionally `--page-clip`). Taps resolve through the head image's
+touch decoder, so the renderer must be running.
+
+**Coverage limit.** The mirror paints dual-watch home (class `03`/`04`), the
+APRS panel and detail pages and the tagged text pages. MAIN's stock menu
+screens (block class `06`) fault the painter under emulation: 148k
+instructions run, then `UC_ERR_INSN_INVALID` at `0x08042DD0` after the item
+loop's `cmp.w fp, #1` branch, at any seeding of `VISIBLE+4`/`+0x440`, with or
+without a fresh framebuffer. `live.py` recreates the emulator, skips the
+block and reposts nothing, so the page holds its last frame and
+`/api/head/fb` stops advancing. The same block mirrored byte-for-byte (0
+differences against MAIN `0xC94`), so the stall is the painter, not the
+link. Menu, Version and About recordings are camera captures until a class
+`06` paint was validated.
+
 ## Priorities and budget
 
 Each tick sends one byte at most (about 1,130 passes/s against 960 bytes/s at
@@ -279,6 +298,47 @@ sent, failed, rejected and reasons. Only a returning ACK proves delivery.
 - Building a 1.84 candidate through `build_integrated.py` without
   overwriting the 1.83 release outputs.
 
+## Boot-loaded link2 (offline prototype)
+
+The optional `--link-msg --link-autoload` profile packages the matching
+link2 binary as flash data. The service copies it into the existing module
+window after the stock QUICK check, before the platform gate opens. The
+binary contains the module header, correctly ordered RX code and zeroed
+data. The generator checks the header, tick, quiet mode and image extent.
+The loader clears the rest of the window including any stale request,
+verifies the copy and sets the one-shot PROBE selector before publishing
+the pointer. There is no remote-input grant or phone authorization.
+
+A missed HELLO leaves the module quiet. It still forwards received APRS
+frames, so a late XIAO can receive them. A reply confirms a peer and its
+phone status only. It does not identify supported features. A radio without
+the wiring should use the standalone profile to leave SCI4 untouched.
+
+The module owns the normal RAM slot until unload. No tick reinstalls it.
+Keep its matching `autoload/link2.{bin,elf}` for inspection and unload
+before using another module or the update-entry utility. A reset restores
+link2. Do not assume remote update entry for a new trigger.
+
+Local build receipt for the prototype on 5610332af9911107c90070b8da3058b17f176652
+plus working changes, RX GCC 15.2.0, storage, head title/panel, native dial,
+1.84 memory names and PNW records, LINK_MSG and LINK_AUTOLOAD:
+`work/plan185/final/fullauto/integrated.bin` is 84,848 bytes, SHA-256
+`6b5d828729356da19325f126bc1b450e87d2260ecfa59d3a5ec0a3159493c189`.
+The same profile without autoload uses 81,128 bytes. RX state still ends
+at 0x1F7C8. The standalone build without private lists is unchanged at
+54,780 bytes.
+
+The isolated 1.85-E00 candidate under `work/plan185/candidate/work/patcher`
+has SHA-256 `0d6a15bc78712d7cdfdfd81df93e0a93f62fe31f4fb4239c971b4cbe2be216aa`.
+The independent unpack audit matched the protected tail, other CPU images,
+six hooks, UI revision 4 and the embedded 1.84 link2 binary
+(`d5d1f9d8f22ca0f578727698c1a21f159550fd24587adb600e8f20b03aee973e`).
+Offline install selection chose MAIN alone against the recorded identity
+with MAIN 1.84-E00. Remote check-entry from 1.84 passed with the message-aware utility.
+Cold boot, warm restart,
+SCI4 recovery, simultaneous power-up, no-peer behavior and unload followed
+by QUICK entry still need hardware checks.
+
 ## Resident link v1 (proposal, not built)
 
 Goal: one MAIN build that carries APRS, display, radio state, remote debug
@@ -306,7 +366,9 @@ A DTC module such as ACARS must register its vectors in the link's table
 instead of moving DTCVBR. This is a new ABI and needs your decision.
 
 **Framing:** v0 unchanged (SLIP, CRC-16/X-25, types below `0x10`), plus
-`HELLO` for version, capabilities and a baud step-up from 9600. New types:
+a proposed CAPS exchange for version, capabilities and a baud step-up
+from 9600. Keep the existing 09, 0A and 0B assignments. A legacy status
+reply cannot establish support for CAPS or a baud change.
 
 | Type | Dir | Payload |
 |---|---|---|
@@ -314,8 +376,10 @@ instead of moving DTCVBR. This is a new ABI and needs your decision.
 | `06` DBG_REQ | X→M | `seq` + the existing ASCII debug request (`P`, `R`, `W`, `C`). The same dispatcher as SCI5. |
 | `07` DBG_RSP | M→X | `seq` + reply. A repeated `seq` returns the cached reply and never re-executes, so side-effect writes keep `dbg.py`'s no-resend rule. |
 | `08` KEY | X→M | Synthetic key or dial event through the existing UI input hook |
-| `09` HELLO | both | Protocol version, capabilities, requested baud |
-| `0A` TX_REQ | X→M | Reserved and rejected. Phone or web TX needs separate authorization. |
+| `09` HELLO | both | Existing poll, reply and receipt |
+| `0A` MSG | both | Existing phone offer and result |
+| `0B` INPUT | both | Experimental link3 input offer and result |
+| `0C` CAPS | both | Proposed protocol version, capabilities and requested baud |
 
 **Gating.** STATE, display and APRS always flow. DBG_REQ writes or calls and
 KEY are refused unless "Remote" is on in MENU > APRS. It defaults off, isn't

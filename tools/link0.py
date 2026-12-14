@@ -42,6 +42,10 @@ COMMAND = 0x1C3F8
 MSG_RESULTS = ("ok", "unauthorized", "invalid", "identity", "duplicate", "rate", "busy",
                "cancelled", "interrupted")
 MSG_BOX_STATES = ("empty", "offered", "accepted", "rejected", "sent", "failed")
+# Remote head input (link3, notes/LINK.md "Remote head input").
+HEAD_EVT = 0x12046
+REMOTE_PASSES = 1800 * 1130          # 30 minutes at ~1130 passes/s
+RIN_ON, RIN_ACTIVE, RIN_CLS = 28, 29, 30   # offsets in struct rin (link0.c)
 IDLE = [  # address, expected bytes (MAIN 1.82, disarmed, no TX, no command queued)
     (0x1C318, bytes(4)), (0x8C000, b"\0"), (0x8C060, b"\0"), (0x871E8, b"\0"),
     (0x8721D, b"\x0c"), (0x1C32C, bytes(2)), (0x11D3B, bytes(1)), (0x1C3F8, bytes(1)),
@@ -77,8 +81,8 @@ def matches_link1(p: dbg.Port, image: Path | None) -> bool:
 
 def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = None) -> None:
     ver = dbg.peek(p, 0xFFF00480, 8)
-    if ver not in (b"1.82-E00", b"1.83-E00", b"1.84-E00"):
-        raise SystemExit(f"MAIN is {ver!r}; expected MAIN 1.82, 1.83 or 1.84")
+    if ver not in (b"1.82-E00", b"1.83-E00", b"1.84-E00", b"1.85-E00"):
+        raise SystemExit(f"MAIN is {ver!r}; expected MAIN 1.82 through 1.85")
     for addr, want in IDLE:
         got = dbg.peek(p, addr, len(want))
         if addr == 0x8C060 and got == b"\x20" and want_ptr is not False:
@@ -98,11 +102,24 @@ def sci4_state(p: dbg.Port) -> tuple[bool, int]:
     return not stopped, dbg.peek(p, SCI4_SCR, 1)[0]
 
 
+def release_remote_press(p: dbg.Port, image: Path | None) -> None:
+    """link3 releases its own presses on a timer; once unloaded it can't. Clear a
+    press it still holds, only if the event bytes are still the ones it wrote."""
+    rin = symbol(image.with_suffix(".elf"), "_rin") if image else None
+    if not rin or dbg.peek(p, dbg.MOD_PTR, 4) != BASE.to_bytes(4, "big"):
+        return
+    state = dbg.peek(p, rin + RIN_ON, 4)
+    if state[1] and dbg.peek(p, HEAD_EVT, 2) == state[2:4]:
+        dbg.write_pool(p, HEAD_EVT, bytes(2))
+        print("released a remote press still held")
+
+
 def unload(p: dbg.Port, image: Path | None = None) -> None:
     release_input = dbg.peek(p, 0x8C060, 1) == b"\x20"
     if release_input and not matches_link1(p, image):
         raise SystemExit("P05 owner unknown; supply the installed link1 --image")
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
+    release_remote_press(p, image)
     if dbg.peek(p, MSG_BOX, 4) == MSG_BOX_MAGIC:
         # Invalidate the phone-message mailbox first: nothing may read a stale
         # request from the window once a utility (update-entry) can own it.
@@ -175,7 +192,7 @@ def load(p: dbg.Port, path: Path) -> None:
 
 
 def status(p: dbg.Port, elf: Path) -> None:
-    if dbg.peek(p, 0xFFF00480, 8) == b"1.84-E00":
+    if dbg.peek(p, 0xFFF00480, 8) in (b"1.84-E00", b"1.85-E00"):
         print(msg_state(p))
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
     on, scr = sci4_state(p)
@@ -235,6 +252,26 @@ def msg_command(p: dbg.Port, cmd: bytes) -> None:
               "settings and no latched fault")
 
 
+def remote_command(p: dbg.Port, image: Path, on: bool) -> None:
+    """Local authorization for web control of the head: link3 accepts taps for 30
+    minutes after remote-auth; remote-revoke ends it and releases any press."""
+    idle_checks(p, want_ptr=True, image=image)
+    elf = image.with_suffix(".elf")
+    grant, rin = symbol(elf, "_remote_grant"), symbol(elf, "_rin")
+    end = BASE + image.stat().st_size
+    if not grant or not rin or not (BASE + 16 <= grant < end and BASE + 16 <= rin < end):
+        raise SystemExit("this image has no remote input (load link3)")
+    if on:
+        dbg.write_pool(p, grant, REMOTE_PASSES.to_bytes(4, "big"))
+        time.sleep(0.3)
+        ok = dbg.peek(p, grant, 4) == bytes(4) and dbg.peek(p, rin + RIN_ON, 1) == b"\x01"
+        print("remote control authorized for 30 minutes" if ok else "grant not taken; is link3 running?")
+    else:
+        dbg.write_pool(p, rin + RIN_ON, b"\0")
+        release_remote_press(p, image)
+        print("remote control revoked")
+
+
 def set_mode(p: dbg.Port, image: Path, mode: str) -> None:
     idle_checks(p, want_ptr=True, image=image)
     if not matches_link1(p, image):
@@ -252,7 +289,8 @@ def set_mode(p: dbg.Port, image: Path, mode: str) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=("status", "load", "unload", "msg-auth", "msg-revoke", *MODES))
+    ap.add_argument("action", choices=("status", "load", "unload", "msg-auth", "msg-revoke",
+                                       "remote-auth", "remote-revoke", *MODES))
     ap.add_argument("--port", default="/dev/ttyUSB0")
     ap.add_argument("--image", type=Path, default=ROOT / "work/link0/link0.bin")
     args = ap.parse_args()
@@ -264,6 +302,8 @@ def main() -> int:
             msg_command(p, b"M")
         elif args.action == "msg-revoke":
             msg_command(p, b"D")
+        elif args.action in ("remote-auth", "remote-revoke"):
+            remote_command(p, args.image, args.action == "remote-auth")
         elif args.action == "load":
             load(p, args.image)
         elif args.action == "unload":

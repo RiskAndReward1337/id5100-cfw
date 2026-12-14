@@ -18,10 +18,12 @@ struct link_rx {
     uint16_t msg_req_id;       /* last LINK_T_MSG RESULT */
     uint8_t msg_state, msg_result;
     uint32_t msg_results;
+    uint16_t in_id;            /* last LINK_T_INPUT RESULT */
+    uint8_t in_result;
 };
 
 enum { LINK_EV_NONE, LINK_EV_AX25, LINK_EV_COMMIT, LINK_EV_STATS, LINK_EV_POLL, LINK_EV_RECEIPT,
-       LINK_EV_MSG_RESULT };
+       LINK_EV_MSG_RESULT, LINK_EV_INPUT_RESULT };
 
 static inline unsigned link_covered_all(const struct link_rx *r) {
     for (unsigned i = 0; i < LINK_BLOCK; i++)
@@ -83,6 +85,11 @@ static inline int link_rx_body(struct link_rx *r, const uint8_t *body, unsigned 
             return LINK_EV_RECEIPT;
         }
         break;
+    case LINK_T_INPUT:
+        if (len != LINK_INPUT_RESULT_LEN || body[1] != LINK_INPUT_RESULT) break;
+        r->in_id = (uint16_t)(body[2] << 8 | body[3]);
+        r->in_result = body[4];
+        return LINK_EV_INPUT_RESULT;
     case LINK_T_MSG:
         if (len != LINK_MSG_RESULT_LEN || body[1] != LINK_MSG_RESULT) break;
         r->msg_req_id = (uint16_t)(body[2] << 8 | body[3]);

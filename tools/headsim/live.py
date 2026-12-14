@@ -28,15 +28,32 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from display_drill import INTERMEDIATE, SIZE, VISIBLE  # noqa: E402
 from home_drill import HomeDrill  # noqa: E402
-from adl_drill import PAINT  # noqa: E402
+from display_drill import DisplayDrill  # noqa: E402
+from adl_drill import PAINT, TOUCH, TOUCH_RESULT  # noqa: E402
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3  # noqa: E402
 
 FRAMEBUFFER, FB_BYTES = 0x20000008, 320 * 128 // 8
+
+
+class LiveDrill(HomeDrill):
+    """HomeDrill without its UC_HOOK_MEM_READ over the display block. That hook
+    only records which bytes a painter reads (for the drills), and in Unicorn
+    2.1.4 it breaks Thumb IT state: a skipped 32-bit conditional load inside an
+    ITE does not consume its slot, so later code runs predicated. It crashed the
+    MENU screen (class 6, `blo` at 0804 2DD0) and dropped the F-3 highlight on
+    Home. Without it every screen renders; the drills keep their hook."""
+    def __init__(self, image: bytes):
+        DisplayDrill.__init__(self, image)
+        alias = bytes(image) + b"\xff" * (0x100000 - len(image))
+        self.head.uc.mem_map(0, 0x100000)  # STM32 aliases flash at 0
+        self.head.uc.mem_write(0, alias)
+        self.reads: set[int] = set()
 
 
 class Renderer:
     def __init__(self, image: bytes):
         self.image = image
-        self.drill = HomeDrill(image)
+        self.drill = LiveDrill(image)
         self.mismatches = 0
 
     def render(self, block: bytes) -> bytes:
@@ -63,6 +80,35 @@ class Renderer:
             uc.mem_write(VISIBLE, block)
             self.drill._call(PAINT)
         return bytes(uc.mem_read(FRAMEBUFFER, FB_BYTES))
+
+
+    def touch(self, x: int, y: int) -> bytes:
+        """The real head's touch decoder on the screen last rendered: the event
+        bytes the head itself would write to MAIN 0x12046 ([class, code, 0])."""
+        uc = self.drill.head.uc
+        uc.mem_write(TOUCH_RESULT, b"\0\0\0")
+        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3),
+                              (1, x, y, TOUCH_RESULT)):
+            uc.reg_write(reg, value)
+        self.drill._call(TOUCH, count=5_000_000)
+        return bytes(uc.mem_read(TOUCH_RESULT, 3))
+
+
+def decode_pending(base: str, tok: str, renderer: "Renderer", have_screen: bool) -> None:
+    """Remote control: decode a web tap waiting on the XIAO (notes/LINK.md)."""
+    req = urllib.request.Request(f"{base}/api/touch/pending", headers={"X-Token": tok})
+    with urllib.request.urlopen(req, timeout=3) as r:
+        if r.status != 200:
+            return
+        j = json.load(r)
+    cls, code = (renderer.touch(j["x"], j["y"])[:2] if have_screen else (0, 0))
+    print(f"tap {j['x']},{j['y']} -> {cls:02x} {code:02x}", flush=True)
+    req = urllib.request.Request(f"{base}/api/input?id={j['id']}&cls={cls}&code={code}", data=b"",
+                                 method="POST", headers={"X-Token": tok})
+    try:
+        urllib.request.urlopen(req, timeout=3).read()
+    except urllib.error.HTTPError:
+        pass  # superseded by a newer tap
 
 
 def token(path: Path) -> str:
@@ -126,6 +172,7 @@ def main() -> int:
                     last_note = time.monotonic()
             seq = j["seq"]
             errors = 0
+            decode_pending(base, tok, renderer, renders > 0)
         except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
             errors += 1
             if errors in (1, 10) or errors % 100 == 0:

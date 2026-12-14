@@ -71,7 +71,11 @@ def main():
                          "(as 1.83 reused 1.82's) instead of regenerating them from private files")
     ap.add_argument("--link-msg", action="store_true",
                     help="phone APRS messaging via the XIAO link (notes/LINK.md); off = standalone CFW")
+    ap.add_argument("--link-autoload", action="store_true",
+                    help="embed link2 and start it after QUICK (requires --link-msg)")
     a = ap.parse_args()
+    if a.link_autoload and not a.link_msg:
+        ap.error("--link-autoload requires --link-msg")
     if len(a.trigger.encode("ascii")) != 8:
         ap.error("trigger must be eight ASCII bytes")
     defines = []
@@ -84,6 +88,8 @@ def main():
         defines.extend(["-DAPRS_MEMORY_NAMES", "-DAPRS_PNW_DIRECTORY", "-I../../work/integrated-build"])
     if a.link_msg:
         defines.append("-DLINK_MSG")
+    if a.link_autoload:
+        defines.append("-DLINK_AUTOLOAD")
     if a.aprs_bank:
         from aprs_bank import generate as generate_bank
         if generate_bank(a.aprs_bank, ROOT / "work/integrated-build/aprs_bank.inc"):

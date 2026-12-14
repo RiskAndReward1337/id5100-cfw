@@ -32,7 +32,10 @@ class DuplexLoader(unittest.TestCase):
         self.ram[addr] = data
 
     def run_unload(self):
-        with patch.object(link, "symbol", side_effect=lambda e, n: self.tick if n == "_tick" else 0x1d100), \
+        syms = getattr(self, "syms", {})
+        with patch.object(link, "symbol",
+                          side_effect=lambda e, n: syms.get(n, self.tick if n == "_tick" else
+                                                         (None if n == "_rin" else 0x1d100))), \
                 patch.object(link.dbg, "peek", side_effect=lambda p, a, n: self.ram[a]), \
                 patch.object(link.dbg, "write_pool", side_effect=self.write), \
                 patch.object(link.time, "sleep"):
@@ -50,6 +53,28 @@ class DuplexLoader(unittest.TestCase):
         self.run_unload()
         self.assertEqual(self.writes[:2], [link.MSG_BOX, link.dbg.MOD_PTR])
         self.assertEqual(self.ram[link.MSG_BOX], bytes(4))
+
+    def test_link3_press_released_on_unload_only_if_still_ours(self):
+        rin = 0x1d800
+        self.syms = {"_rin": rin}
+        for head, released in ((b"\x03\x12", True), (b"\x1d\x04", False)):
+            with self.subTest(head=head):
+                self.writes = []
+                self.ram[rin + link.RIN_ON] = b"\x01\x01\x03\x12"   # on, active, cls 03, code 12
+                self.ram[link.HEAD_EVT] = head
+                self.ram[link.dbg.MOD_PTR] = link.BASE.to_bytes(4, "big")
+                self.ram[0x8C060] = b"\x20"
+                self.ram[link.SCI4_SCR] = b"\x30"
+                self.ram[link.MSTPB_SCI4_BYTE] = bytes(1)
+                self.run_unload()
+                self.assertEqual(link.HEAD_EVT in self.writes, released)
+                self.assertEqual(self.ram[link.HEAD_EVT], bytes(2) if released else head)
+
+    def test_boot_loaded_link_can_be_unloaded(self):
+        self.ram[0xFFF00480] = b"1.85-E00"
+        self.run_unload()
+        self.assertIn(link.dbg.MOD_PTR, self.writes)
+        self.assertEqual(self.ram[link.dbg.MOD_PTR], bytes(4))
 
     def test_foreign_code_or_other_input_pins_refused(self):
         for addr, data in ((self.tick, bytes(32)), (0x8C060, b"\x21"), (link.BASE, bytes(16)),

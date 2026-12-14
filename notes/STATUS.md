@@ -4,6 +4,38 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
+**Rendered demo captures, 2026-12-14.** `tools/headsim/record.py` records
+the page's framebuffer (320x128, 1-bit) instead of filming the LCD:
+`notes/assets/aprs-side.gif` is a fresh 18 s capture of the APRS side, Last
+Heard and a station detail on MAIN 1.85-E00 / head 1.27-000, and
+`notes/assets/xiao-page.gif` is the bridge page with its head mirror driven
+through the same clip. Taps and panel keys resolve through the head image's
+touch decoder; a focus guard has to see the inverted row before SELECT is
+sent, so a missed press stops the clip instead of acting on a button. The
+menu and About GIFs stay camera captures: the painter faults on MAIN's stock
+menu block (class `06`) under emulation and the page holds its last frame.
+Evidence and the reproduction are in [the mirror notes](LINK.md#display-mirror).
+
+**MAIN 1.85-E00 installed, 2026-12-14.** Owner ran the MAIN-only update
+from 1.84 in window 6. All 3,637 frames and closing checksum acknowledged.
+NI7O4 returned disarmed, APRS off, no pending request or RX/TX fault.
+Sampled readback matched 92,928 bytes including the changed blocks.
+[Boot-loaded link2](LINK.md#boot-loaded-link2-offline-prototype) appeared at
+1D000 without a host load. One accepted reply, zero errors or invalid
+replies, SCI4 stopped, phone disconnected and messaging unauthorized.
+After a separate owner reboot, read-only status before any host probe
+showed link2 at 1D000, 43,116 passes, one accepted reply, one AX.25
+frame forwarded, zero losses/errors, phone disconnected, APRS ready on A,
+disarmed and fault-free. Simultaneous power loss of both devices unconfirmed.
+The queued-message fixes have host coverage only.
+
+**1.84 remote entry verified, 2026-12-14.** After link2 unload, the
+message-aware 276-byte utility (SHA-256
+`c82cb943eb3f77d1b8f78a83cda879d7a124c2079d3a08968a5e78bf5f68cc31`)
+returned the expected QUICK identity and normal NI7O4 resumed. The 1.85
+offline dry run using that identity selected MAIN and zero protected blocks.
+No firmware write. The updater now pins this utility for 1.84.
+
 **MAIN 1.84-E00 installed, 2026-12-14.** 1.83 → 1.84 by remote entry.
 The `check-entry` round trip passed first, which is the first live proof of
 1.83 entry. The dry run selected MAIN only with 0 protected blocks, and the

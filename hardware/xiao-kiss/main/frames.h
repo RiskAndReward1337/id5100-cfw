@@ -23,6 +23,14 @@ enum {
     LINK_T_MSG = 0x0A,
     LINK_MSG_OFFER = 1, LINK_MSG_RESULT = 2,
     LINK_MSG_OFFER_FIXED = 32, LINK_MSG_RESULT_LEN = 6,
+    /* Remote head input (LINK_INPUT builds, notes/LINK.md "Remote head input"):
+     * OFFER X->M: kind, poll seq u32, id u16 BE, class, code, hold ms u16 BE (12 B).
+     * RESULT M->X: kind, id u16 BE, result (5 B). The two event bytes are what the
+     * real head writes at MAIN 0x12046 (decoded by the head firmware itself). */
+    LINK_T_INPUT = 0x0B,
+    LINK_INPUT_OFFER = 1, LINK_INPUT_RESULT = 2,
+    LINK_INPUT_OFFER_LEN = 12, LINK_INPUT_RESULT_LEN = 5,
+    LINK_IN_APPLIED = 0, LINK_IN_UNAUTHORIZED = 1, LINK_IN_BUSY = 2, LINK_IN_REFUSED = 3,
     LINK_TYPED_MAX = 0x10,
     LINK_RUN_MAX = 48,
     LINK_BLOCK = 0x444, /* MAIN display block mirrored at RAM 0xC94 */

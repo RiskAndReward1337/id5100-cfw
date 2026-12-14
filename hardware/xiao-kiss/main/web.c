@@ -29,6 +29,7 @@
 #include "frames.h"
 #include "link_rx.h"
 #include "phone_msg.h"
+#include "remote_in.h"
 #include "local_config.h"
 #include "web.h"
 
@@ -107,6 +108,33 @@ void web_link_stats(const struct link_rx *r) {
     xSemaphoreGive(lock);
 }
 
+/* ---- remote head input (remote_in.h) ---- */
+static struct rin remote;
+unsigned web_rin_offer(uint8_t *wire, const uint8_t seq[4], uint32_t now) {
+    unsigned n = 0;
+    if (!lock) return 0;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (rin_offerable(&remote, now)) n = rin_offer(wire, seq, &remote, now);
+    xSemaphoreGive(lock);
+    return n;
+}
+void web_rin_result(uint16_t id, uint8_t result) {
+    if (!lock) return;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    rin_result(&remote, id, result);
+    xSemaphoreGive(lock);
+}
+static int token_ok(httpd_req_t *r) {
+    char tok[64];
+    return httpd_req_get_hdr_value_str(r, "X-Token", tok, sizeof tok) == ESP_OK && !strcmp(tok, OTA_TOKEN);
+}
+static esp_err_t reply_json(httpd_req_t *r, const char *status, const char *body) {
+    if (status) httpd_resp_set_status(r, status);
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(r, body);
+}
+
 /* ---- phone messaging counters (bridge.c) ---- */
 static struct pout phone_view;
 static unsigned phone_dropped_view;
@@ -178,7 +206,7 @@ static esp_err_t get_status(httpd_req_t *r) {
     const char *os = ost == ESP_OTA_IMG_VALID ? "valid" : ost == ESP_OTA_IMG_PENDING_VERIFY ? "pending"
                    : ost == ESP_OTA_IMG_NEW ? "new" : "undefined";
     uint32_t confirmed = atomic_load(&receipt_ms);
-    char buf[1600];
+    char buf[2048];
     snprintf(buf, sizeof buf,
              "{\"ota_state\":\"%s\",\"uptime_ms\":%lu,\"frames\":%u,\"ble_subscribed\":%d,\"rssi\":%d,"
              "\"heap\":%lu,\"partition\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
@@ -191,7 +219,10 @@ static esp_err_t get_status(httpd_req_t *r) {
              "\"phone_msg\":{\"enabled\":%d,\"queued\":%lu,\"offered\":%lu,\"accepted\":%lu,"
              "\"sent\":%lu,\"failed\":%lu,\"rejected\":%lu,\"expired\":%lu,\"dropped\":%u,"
              "\"not_message\":%lu,\"invalid\":%lu,\"dup\":%lu,\"full\":%lu,"
-             "\"last_state\":%u,\"last_result\":%u}}",
+             "\"last_state\":%u,\"last_result\":%u},"
+             "\"remote\":{\"state\":%u,\"id\":%u,\"last_id\":%u,\"last_result\":%u,\"taps\":%lu,"
+             "\"keys\":%lu,\"no_target\":%lu,\"applied\":%lu,\"unauthorized\":%lu,\"busy\":%lu,"
+             "\"refused\":%lu,\"expired\":%lu}}",
              os, (unsigned long)now_ms(), atomic_load(&frames_total), bridge_subscribed(), rssi,
              (unsigned long)esp_get_free_heap_size(), run ? run->label : "?", d->version, d->date,
              d->time, d->idf_ver, atomic_load(&ota_ok), atomic_load(&ota_fail),
@@ -214,7 +245,11 @@ static esp_err_t get_status(httpd_req_t *r) {
                              phone_view.reasons[PMSG_BAD_TEXT] + phone_view.reasons[PMSG_BAD_ID] +
                              phone_view.reasons[PMSG_REJ]),
              (unsigned long)phone_view.reasons[PMSG_DUP], (unsigned long)phone_view.reasons[PMSG_FULL],
-             phone_view.last_state, phone_view.last_result);
+             phone_view.last_state, phone_view.last_result,
+             remote.state, remote.id, remote.last_id, remote.last_result, (unsigned long)remote.taps,
+             (unsigned long)remote.keys, (unsigned long)remote.no_target, (unsigned long)remote.applied,
+             (unsigned long)remote.unauthorized, (unsigned long)remote.busy, (unsigned long)remote.refused,
+             (unsigned long)remote.expired);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, buf);
 }
@@ -370,6 +405,53 @@ static esp_err_t get_fb(httpd_req_t *r) {
     return httpd_resp_send(r, (const char *)out, FB_BYTES);
 }
 
+/* POST /api/touch?x=&y= : a tap on the 320x128 head screen (the radio decides). */
+static esp_err_t post_touch(httpd_req_t *r) {
+    uint32_t x = query_u32(r, "x", UINT32_MAX), y = query_u32(r, "y", UINT32_MAX);
+    char buf[48];
+    if (x >= 320 || y >= 128) return reply_json(r, "400 Bad Request", "{\"error\":\"x<320, y<128\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    uint16_t id = rin_tap(&remote, (uint16_t)x, (uint16_t)y, now_ms());
+    xSemaphoreGive(lock);
+    snprintf(buf, sizeof buf, "{\"id\":%u}", id);
+    return reply_json(r, 0, buf);
+}
+/* POST /api/key?k=quick|menu : the two whitelisted hard keys. */
+static esp_err_t post_key(httpd_req_t *r) {
+    char q[32], v[12], buf[48];
+    uint8_t code = 0;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "k", v, sizeof v) == ESP_OK)
+        code = !strcmp(v, "quick") ? 0x04 : !strcmp(v, "menu") ? 0x01 : 0;
+    if (!code) return reply_json(r, "400 Bad Request", "{\"error\":\"k=quick|menu\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    uint16_t id = rin_key(&remote, code, now_ms());
+    xSemaphoreGive(lock);
+    snprintf(buf, sizeof buf, "{\"id\":%u}", id);
+    return reply_json(r, 0, buf);
+}
+/* GET /api/touch/pending (X-Token): the tap waiting for the renderer to decode. */
+static esp_err_t get_touch_pending(httpd_req_t *r) {
+    char buf[64];
+    if (!token_ok(r)) return reply_json(r, "403 Forbidden", "{\"error\":\"token\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    rin_expire(&remote, now_ms());
+    int has = remote.state == RIN_DECODE;
+    snprintf(buf, sizeof buf, "{\"id\":%u,\"x\":%u,\"y\":%u}", remote.id, remote.x, remote.y);
+    xSemaphoreGive(lock);
+    if (!has) { httpd_resp_set_status(r, "204 No Content"); return httpd_resp_send(r, NULL, 0); }
+    return reply_json(r, 0, buf);
+}
+/* POST /api/input?id=&cls=&code= (X-Token): the head firmware's decode of that tap. */
+static esp_err_t post_input(httpd_req_t *r) {
+    if (!token_ok(r)) return reply_json(r, "403 Forbidden", "{\"error\":\"token\"}");
+    uint32_t id = query_u32(r, "id", 0), cls = query_u32(r, "cls", 0), code = query_u32(r, "code", 0);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    int ok = id <= 0xffff && cls <= 0xff && code <= 0xff &&
+             rin_decoded(&remote, (uint16_t)id, (uint8_t)cls, (uint8_t)code, now_ms());
+    xSemaphoreGive(lock);
+    return reply_json(r, ok ? 0 : "409 Conflict", ok ? "{\"ok\":1}" : "{\"error\":\"stale\"}");
+}
+
 static void start_http(void) {
     static httpd_handle_t srv;
     if (srv)
@@ -377,6 +459,7 @@ static void start_http(void) {
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 8192;
     c.recv_wait_timeout = 10;
+    c.max_uri_handlers = 16;
     if (httpd_start(&srv, &c) != ESP_OK) {
         printf("httpd start failed\n");
         return;
@@ -389,6 +472,10 @@ static void start_http(void) {
         {.uri = "/api/head", .method = HTTP_GET, .handler = get_head},
         {.uri = "/api/head/fb", .method = HTTP_POST, .handler = post_fb},
         {.uri = "/api/head/fb", .method = HTTP_GET, .handler = get_fb},
+        {.uri = "/api/touch", .method = HTTP_POST, .handler = post_touch},
+        {.uri = "/api/touch/pending", .method = HTTP_GET, .handler = get_touch_pending},
+        {.uri = "/api/input", .method = HTTP_POST, .handler = post_input},
+        {.uri = "/api/key", .method = HTTP_POST, .handler = post_key},
     };
     for (unsigned i = 0; i < sizeof uris / sizeof *uris; i++)
         httpd_register_uri_handler(srv, &uris[i]);

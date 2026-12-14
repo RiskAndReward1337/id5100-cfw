@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -215,16 +216,20 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
                        b"1.71-E00", b"1.73-E00", b"1.80-E00", b"1.82-E00",
                        # 1.83: platform and update utility byte-identical to 1.82
                        # (notes/STATUS.md). Run the non-writing check-entry first.
-                       b"1.83-E00"):
+                       b"1.83-E00", b"1.84-E00"):
         raise ValueError(f"remote entry is unqualified for {trigger!r}")
     if trigger == candidate_main:
         raise ValueError("candidate and installed MAIN triggers match")
     if dbg.peek(port, dbg.MOD_PTR, 4) != bytes(4):
         raise ValueError("unload the active RAM module before remote update")
     binary = utility.read_bytes()
+    # The pre-1.84 utility does not check the phone message pending flag.
+    if trigger == b"1.84-E00" and hashlib.sha256(binary).hexdigest() != (
+            "c82cb943eb3f77d1b8f78a83cda879d7a124c2079d3a08968a5e78bf5f68cc31"):
+        raise ValueError("1.84 requires the message-aware update-entry-184.bin")
     if not binary or len(binary) > ENTRY_SIZE or len(binary) % 4:
         raise ValueError("invalid update-entry utility size")
-    if trigger in (b"1.73-E00", b"1.80-E00", b"1.82-E00", b"1.83-E00"):
+    if trigger in (b"1.73-E00", b"1.80-E00", b"1.82-E00", b"1.83-E00", b"1.84-E00"):
         # Use short RAM frames at 9600 baud. Always verify the entire
         # utility before requesting the one-shot reset.
         port.layout = dict(port.layout, read=32, write=32)

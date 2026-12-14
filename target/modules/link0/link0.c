@@ -70,9 +70,22 @@ struct link {
     uint32_t passes, last_refresh, last_stats;
     uint32_t ax_lost, ax_sent, runs, commits, refreshes, wire_lost;
     uint8_t run[3 + LINK_RUN_MAX];
+#ifndef LINK_INPUT
     uint8_t wire[MAX_WIRE];
+#endif
 };
 static struct link k;
+/* link3 (LINK_INPUT) would overflow into the display shadow at 0x1E000, so its
+ * transmit buffer lives outside the image in free module-window RAM, like the
+ * shadow: 0x1E448..0x1E6DF, below the message box at 0x1E700. Every frame is
+ * fully encoded before it is sent, so it needs no initialization. */
+#ifdef LINK_INPUT
+#define WIRE_ADDR 0x1e448u
+typedef char wire_below_box[WIRE_ADDR + MAX_WIRE <= 0x1e700u ? 1 : -1];
+#define WIRE ((uint8_t *)&R(WIRE_ADDR)) /* foreground-only buffer */
+#else
+#define WIRE (k.wire)
+#endif
 #ifdef LINK_DUPLEX
 /* Poll a single, tightly scoped reply. The input never reaches dbg_feed
  * or a radio command handler. The peer paces bytes for foreground service. */
@@ -171,7 +184,91 @@ static unsigned result_frame(void) {
         r[3] = s; r[4] = BOX->result;
     }
     mb.results++;
-    return encode_typed(k.wire, LINK_T_MSG, r, sizeof r, 0, 0);
+    return encode_typed(WIRE, LINK_T_MSG, r, sizeof r, 0, 0);
+}
+#endif
+#ifdef LINK_INPUT
+#ifndef LINK_DUPLEX
+#error "LINK_INPUT needs LINK_DUPLEX: inputs arrive as replies to its polls"
+#endif
+/* Remote head input: a tap decoded by the head firmware (live.py) or a
+ * whitelisted hard key, written where the real head writes its event pair and
+ * released on a timer. Off until the debug cable writes remote_grant
+ * (tools/link0.py remote-auth); expires after the granted passes. */
+#define HEAD_EVT 0x12046u
+#define REMOTE_POLL 565u                 /* ~0.5 s polls while remote control is on */
+#define HOLD_MIN_MS 80u
+#define HOLD_MAX_MS 300u
+volatile uint32_t remote_grant;          /* written by the host; consumed here */
+static struct {
+    uint32_t until, release_at, applied, refused, busy, unauthorized;
+    uint16_t id, result_id;
+    uint8_t on, active, cls, code, result_due, result;
+} rin;
+static int remote_active(void) {
+    return rin.on && (int32_t)(rin.until - k.passes) > 0;
+}
+/* Screen touches (any class but the hard-key class 1D) and two hard keys. */
+static int input_allowed(uint8_t cls, uint8_t code) {
+    if (!cls || !code) return 0;
+    if (cls != 0x1d) return cls < 0x20;
+    return code == 0x04 /* QUICK */ || code == 0x01 /* MENU */;
+}
+static void input_release(void) {
+    if (!rin.active) return;
+    if (R(HEAD_EVT) == rin.cls && R(HEAD_EVT + 1) == rin.code) {
+        R(HEAD_EVT) = 0;
+        R(HEAD_EVT + 1) = 0;
+    }
+    rin.active = 0;
+}
+static void input_tick(void) {
+    if (remote_grant) {
+        rin.until = k.passes + remote_grant;
+        rin.on = 1;
+        remote_grant = 0;
+    }
+    if (rin.on && !remote_active()) rin.on = 0;
+    if (rin.active && (int32_t)(k.passes - rin.release_at) >= 0) input_release();
+}
+static int take_input(const uint8_t *b, unsigned len) {
+    if (len != LINK_INPUT_OFFER_LEN || b[1] != LINK_INPUT_OFFER || !peer.pending ||
+        k.passes - peer.last > 1000 ||
+        b[2] != peer.seq[0] || b[3] != peer.seq[1] || b[4] != peer.seq[2] || b[5] != peer.seq[3])
+        return 0;
+    peer.pending = 0;
+    peer.receipt = 1;
+    peer.accepted++;
+    uint16_t id = (uint16_t)(b[6] << 8 | b[7]);
+    unsigned hold = (unsigned)b[10] << 8 | b[11];
+    rin.result_id = id;
+    rin.result_due = 1;
+    if (!remote_active()) { rin.result = LINK_IN_UNAUTHORIZED; rin.unauthorized++; return 1; }
+    if (!input_allowed(b[8], b[9]) || hold < HOLD_MIN_MS || hold > HOLD_MAX_MS) {
+        rin.result = LINK_IN_REFUSED; rin.refused++; return 1;
+    }
+    /* Never talk over the real head: only when its event pair is idle. */
+    if (rin.active || R(HEAD_EVT) || R(HEAD_EVT + 1) || id == rin.id) {
+        rin.result = id == rin.id ? LINK_IN_APPLIED : LINK_IN_BUSY; /* a re-offer is not re-applied */
+        if (rin.result == LINK_IN_BUSY) rin.busy++;
+        return 1;
+    }
+    rin.id = id;
+    rin.cls = b[8];
+    rin.code = b[9];
+    R(HEAD_EVT) = rin.cls;
+    R(HEAD_EVT + 1) = rin.code;
+    rin.active = 1;
+    rin.release_at = k.passes + hold * 1130u / 1000u;
+    rin.result = LINK_IN_APPLIED;
+    rin.applied++;
+    return 1;
+}
+static unsigned input_result_frame(void) {
+    if (!rin.result_due) return 0;
+    rin.result_due = 0;
+    uint8_t r[4] = {LINK_INPUT_RESULT, (uint8_t)(rin.result_id >> 8), (uint8_t)rin.result_id, rin.result};
+    return encode_typed(WIRE, LINK_T_INPUT, r, sizeof r, 0, 0);
 }
 #endif
 static void receive(void) {
@@ -188,6 +285,12 @@ static void receive(void) {
     unsigned len = feed(&input, R(0x88265));
     if (!len) return;
     uint8_t *b = input.data;
+#ifdef LINK_INPUT
+    if (b[0] == LINK_T_INPUT) {
+        if (!take_input(b, len)) peer.invalid++;
+        return;
+    }
+#endif
 #ifdef LINK_MSG
     if (b[0] == LINK_T_MSG) {
         if (!take_offer(b, len)) { peer.invalid++; mb.offer_invalid++; }
@@ -240,7 +343,7 @@ static unsigned take_ax(void) {
     const volatile struct afsk_frame *f = slots + seq % AFSK_SLOTS;
     unsigned len = f->len;
     if (f->seq == (uint16_t)seq && len >= 16 && len <= MAX_AX) {
-        unsigned n = encode_typed(k.wire, LINK_T_AX25, 0, 0, f->data, len);
+        unsigned n = encode_typed(WIRE, LINK_T_AX25, 0, 0, f->data, len);
         if (f->len == len && f->seq == (uint16_t)seq) { /* slot not overwritten meanwhile */
             k.ax_sent++;
             return n;
@@ -257,14 +360,14 @@ static unsigned run_frame(unsigned at, unsigned len) {
     k.run[2] = at;
     for (unsigned i = 0; i < len; i++)
         SHADOW[at + i] = k.run[3 + i] = BLK(at + i);
-    return encode_typed(k.wire, LINK_T_RUN, k.run, 3 + len, 0, 0);
+    return encode_typed(WIRE, LINK_T_RUN, k.run, 3 + len, 0, 0);
 }
 
 static unsigned commit_frame(void) {
     uint8_t g = k.gen++;
     k.commits++;
     k.commit_due = k.dirty = 0;
-    return encode_typed(k.wire, LINK_T_COMMIT, &g, 1, 0, 0);
+    return encode_typed(WIRE, LINK_T_COMMIT, &g, 1, 0, 0);
 }
 
 static unsigned display(void) {
@@ -312,7 +415,7 @@ static unsigned stats_frame(void) {
     put32(s + 18, k.refreshes);
     put32(s + 22, k.wire_lost);
     k.last_stats = k.passes;
-    return encode_typed(k.wire, LINK_T_STATS, s, sizeof s, 0, 0);
+    return encode_typed(WIRE, LINK_T_STATS, s, sizeof s, 0, 0);
 }
 
 static unsigned next_frame(void) {
@@ -323,8 +426,14 @@ static unsigned next_frame(void) {
     if (peer.receipt) {
         uint8_t kind = LINK_RECEIPT;
         peer.receipt = 0;
-        return encode_typed(k.wire, LINK_T_HELLO, &kind, 1, peer.seq, 4);
+        return encode_typed(WIRE, LINK_T_HELLO, &kind, 1, peer.seq, 4);
     }
+#ifdef LINK_INPUT
+    {
+        unsigned n = input_result_frame();
+        if (n) return n;
+    }
+#endif
 #ifdef LINK_MSG
     {
         unsigned n = result_frame();
@@ -335,6 +444,9 @@ static unsigned next_frame(void) {
 #else
     int msg_poll = 0;
 #endif
+#ifdef LINK_INPUT
+    if (remote_active() && k.passes - peer.last >= REMOTE_POLL) msg_poll = 1;
+#endif
     unsigned mode = link_mode;
     if (mode == PROBE || msg_poll || (mode == MIRROR && k.passes - peer.last >= STATS_TICKS)) {
         if (mode == PROBE) link_mode = QUIET;
@@ -342,9 +454,13 @@ static unsigned next_frame(void) {
         peer.last = k.passes;
         put32(peer.seq, k.passes);
         peer.pending = 1;
-        return encode_typed(k.wire, LINK_T_HELLO, &kind, 1, peer.seq, 4);
+        return encode_typed(WIRE, LINK_T_HELLO, &kind, 1, peer.seq, 4);
     }
+#ifdef LINK_INPUT
+    if (mode != MIRROR && !remote_active()) return 0; /* remote control needs the live screen */
+#else
     if (mode != MIRROR) return 0;
+#endif
 #endif
     if (k.passes - k.last_stats >= STATS_TICKS)
         return stats_frame();
@@ -384,6 +500,9 @@ static int sci_on(void) {
 
 void tick(void) {
     k.passes++;
+#ifdef LINK_INPUT
+    input_tick();
+#endif
 #ifdef LINK_DUPLEX
     if (k.on && (MSTP & STOP)) {
         /* A restart can remove the clock while RAM still claims SCI4. */
@@ -426,7 +545,7 @@ void tick(void) {
         SCR = 0x20; /* TE */
 #endif
     if (k.pos < k.n && (SSR & 128)) {
-        TDR_WRITE(k.wire[k.pos++]);
+        TDR_WRITE(WIRE[k.pos++]);
         k.wait = 0;
         return;
     }

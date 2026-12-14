@@ -38,17 +38,27 @@ before wiring one permanently.
 
 ## Demo
 
-Recorded on the bench with MAIN 1.68-E00 and head 1.27-000.
+Pixels from the radio, not a camera. `tools/headsim/record.py` reads the
+framebuffer the bridge renders (MAIN's 0x444-byte display block painted
+through the 1.27 head image) at 25 Hz and writes the GIF at 3x: 320x128,
+two colours, timing kept from the recording. Bench radio, MAIN 1.85-E00,
+head 1.27-000.
 
 **APRS on the home screen, Last Heard and station detail**
 
 ![APRS side, Last Heard and station detail](notes/assets/aprs-side.gif)
 
-**Station settings under MENU > APRS**
+**The bridge's own page: live map, heard list and the mirrored head**
+
+![XIAO web page with live map, heard list and mirrored head](notes/assets/xiao-page.gif)
+
+**Station settings under MENU > APRS** and **Version and About** are still
+camera captures of the LCD: the mirror renders the home, APRS panel and
+detail screens, but MAIN's stock menu screen (block class `06`) faults the
+head painter under emulation, so the page holds its last frame there. See
+[the mirror notes](notes/LINK.md#display-mirror).
 
 ![MENU > APRS and station settings](notes/assets/aprs-menu.gif)
-
-**Version and About screens**
 
 ![Version page and About](notes/assets/aprs-about.gif)
 

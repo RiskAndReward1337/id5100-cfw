@@ -1,0 +1,20 @@
+# Offline tests only. ESP-IDF builds use CMake.
+BUILD ?= ../../work/xiao-host
+CFLAGS := -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined
+LINK1 := -DLINK_DUPLEX
+LINK2 := $(LINK1) -DLINK_MSG
+LINK3 := $(LINK2) -DLINK_INPUT
+.PHONY: host-check
+host-check:
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) test.c -o $(BUILD)/frame
+	$(CC) $(CFLAGS) test_link.c -o $(BUILD)/link0
+	$(CC) $(CFLAGS) $(LINK1) test_link.c -o $(BUILD)/link1
+	$(CC) $(CFLAGS) $(LINK2) test_msg.c ../../target/aprs_message.c ../../target/aprs_packet.c -o $(BUILD)/msg
+	$(CC) $(CFLAGS) test_peer.c -o $(BUILD)/peer0
+	$(CC) $(CFLAGS) $(LINK1) test_peer.c -o $(BUILD)/peer1
+	$(CC) $(CFLAGS) $(LINK2) test_peer.c -o $(BUILD)/peer2
+	$(CC) $(CFLAGS) $(LINK3) test_peer.c -o $(BUILD)/peer3
+	$(CC) $(CFLAGS) test_remote_in.c -o $(BUILD)/remote
+	$(CC) $(CFLAGS) $(LINK3) test_remote.c -o $(BUILD)/input
+	set -e; for t in frame link0 link1 msg peer0 peer1 peer2 peer3 remote input; do $(BUILD)/$$t; done

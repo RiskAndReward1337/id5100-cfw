@@ -15,6 +15,17 @@ experiments where the interface allows. Keep armed state and explicit actions
 visible on the radio. Publish original source and guarded local generation,
 never vendor images.
 
+## Companion integration after 1.84
+
+1. Verify the boot-loaded link2 profile in isolation, including embedded
+   module identity and updater compatibility. Retain the standalone build.
+2. Check cold and warm startup with and without the companion, quiet idle,
+   late companion power, explicit unload and recovery. Keep link3 as a
+   separate RAM experiment until input authorization and release are tested.
+3. With separate owner authorization, verify a dummy-load decode and the
+   return ACK through APRSdroid. Measure link throughput and audio noise
+   before deciding whether to spend RAM on a faster resident transport.
+
 ## Completed: clean source publication
 
 Public repository [mcdaniel67/id5100-cfw](https://github.com/mcdaniel67/id5100-cfw),

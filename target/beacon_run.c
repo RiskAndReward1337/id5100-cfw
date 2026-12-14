@@ -412,17 +412,17 @@ static void msg_poll(uint32_t now)
     if (m->magic != LINK_MSG_STATE_MAGIC) aprs_message_gate_reset(m, now);
     if (m->authorized && !aprs_message_authorized(m, now)) m->authorized = 0; /* expired */
     if (m->active && r->phase == BEACON_PHASE_IDLE &&
-        (!(r->flags & BEACON_MESSAGE) || !msg_box_live() || MSG_BOX->req_id != m->req_id ||
+        (!m->authorized || !(r->flags & BEACON_MESSAGE) || !msg_box_live() || MSG_BOX->req_id != m->req_id ||
          MSG_BOX->state != LINK_BOX_ACCEPTED)) {
         /* Cancelled while queued: flags cleared elsewhere, module unloaded, or
          * the mailbox no longer holds the request we accepted. A module that
          * overwrote it broke the protocol: its new offer is refused too, so a
          * queued message can never be swapped for another one. */
-        int replaced = msg_box_live() && MSG_BOX->req_id != m->req_id;
+        int replaced = msg_box_live() && MSG_BOX->state == LINK_BOX_OFFERED;
         msg_finish(LINK_BOX_FAILED, LINK_MSG_CANCELLED);
         r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY);
         r->reserved = WAIT_NONE;
-        if (replaced && MSG_BOX->state == LINK_BOX_OFFERED) { msg_reject(LINK_MSG_BUSY); return; }
+        if (replaced) { msg_reject(LINK_MSG_BUSY); return; }
     }
     if (!msg_box_live() || MSG_BOX->state != LINK_BOX_OFFERED) return;
     if (!aprs_message_authorized(m, now)) { msg_reject(LINK_MSG_UNAUTHORIZED); return; }
@@ -781,6 +781,16 @@ void aprs_run_step(void)
         if (tx_permitted != SERVICE_TX_ALLOWED) return;
         /* Fresh snapshot and all gates are checked again after RX acknowledges stop. */
         if (!publish_next()) {
+#ifdef LINK_MSG
+            /* A message has no GPS dependency. Failed revalidation is final
+             * for this request, otherwise it monopolizes the pending slot. */
+            if (r->flags & BEACON_MESSAGE) {
+                msg_finish(LINK_BOX_FAILED, LINK_MSG_INVALID);
+                r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY);
+                r->reserved = WAIT_NONE;
+                return;
+            }
+#endif
             r->reserved = WAIT_GPS;
             r->flags &= (uint16_t)~(BEACON_CLEAR | BEACON_READY);
             return;

@@ -11,6 +11,7 @@ retain owner-specific paths and are not a general installer API.
 | `target/build_integrated.py`, `target/audit_integrated.py` | Explicit-trigger candidate and independent audit; no device access |
 | `check_repo.py` | Source/publication hygiene, documentation links and credential-pattern checks |
 | `combined.py status`, `ui_capture.py` | Read-only status/capture over the exclusive debug port |
+| `headsim/record.py` | Demo capture: the page's framebuffer to GIF, page screenshots, taps/keys and head event presses to drive a clip |
 | `dbg.py` | Debug reads AND writes/calls/module loads; inspect subcommand before use |
 | `combined.py arm/disarm`, `aprsctl.py`, `aprs_burst.py`, `beacon_bench.py` | May change state/key TX; owner authorization required |
 | `aprsrx.py` | RX status/control/monitor; sampling hardware has an ownership lifetime |

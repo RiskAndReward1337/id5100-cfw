@@ -130,6 +130,13 @@ def main():
                   scheduler_stock=True, checked_hooks=len(hooks) + int(native_dial),
                   native_dial_hook=native_dial,
                   payload_bytes=len(payload), receiver_ram_bytes=svc["__rx_bss_end"]-0x1e800)
+    if "_link_image" in svc:
+        module = (ROOT / "work/integrated-build/autoload/link2.bin").read_bytes()
+        offset = svc["_link_image"] - base
+        assert 16 < len(module) <= 4096 and module[:12] == b"RMOD" + (1).to_bytes(4, "big") + bytes(4)
+        assert 0x1d010 <= int.from_bytes(module[12:16], "big") < 0x1d000 + len(module)
+        assert image[offset:offset + len(module)] == module, "embedded link2 differs from loader image"
+        report["link2_sha256"] = hashlib.sha256(module).hexdigest()
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 

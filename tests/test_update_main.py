@@ -181,6 +181,17 @@ class RemoteEntryTests(unittest.TestCase):
             upload.assert_called_once_with(port, bytes(276), update.ENTRY_AT)
             self.assertEqual(port.layout, {"read": 32, "write": 32})
 
+    def test_184_refuses_legacy_utility_before_upload(self):
+        port = Mock()
+        port.request.return_value = "pNI7O4"
+        utility = Mock()
+        utility.read_bytes.return_value = bytes(276)
+        with patch.object(update.dbg, "peek", side_effect=[b"1.84-E00", bytes(4)]), \
+             patch.object(update.dbg, "upload") as upload:
+            with self.assertRaisesRegex(ValueError, "message-aware"):
+                update.enter_listener(port, utility)
+            upload.assert_not_called()
+
     def test_183_remote_entry_uses_short_frames(self):
         port = Mock(layout={"read": 120, "write": 56})
         port.request.side_effect = ["pNI7O4", None]

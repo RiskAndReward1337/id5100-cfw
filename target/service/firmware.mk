@@ -9,6 +9,18 @@ OBJS := entry integrated service clock beacon_run rx_target aprs_fixed aprs_pack
 ifneq ($(findstring -DLINK_MSG,$(EXTRA_CPPFLAGS)),)
 OBJS += aprs_message
 endif
+ifneq ($(filter -DLINK_AUTOLOAD,$(EXTRA_CPPFLAGS)),)
+ifeq ($(filter -DLINK_MSG,$(EXTRA_CPPFLAGS)),)
+$(error LINK_AUTOLOAD requires LINK_MSG)
+endif
+LINK_DIR := $(abspath $(BUILD))/autoload
+$(BUILD)/integrated.o: FLAGS += -I$(BUILD)
+$(BUILD)/integrated.o: $(BUILD)/link_image.inc
+.PHONY: force_link
+$(BUILD)/link_image.inc: force_link | $(BUILD)
+	$(MAKE) -C ../modules BUILD=$(LINK_DIR) $(LINK_DIR)/link2.bin
+	python3 ../../tools/target/embed_link.py $(NM) $(LINK_DIR)/link2.bin $@
+endif
 -include $(OBJS:%=$(BUILD)/%.d)
 $(OBJS:%=$(BUILD)/%.o): firmware.mk
 .PHONY: all
