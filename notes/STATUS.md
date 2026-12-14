@@ -4,11 +4,17 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
-**1.84 candidate, 2026-12-14 (built, not installed).** It adds opt-in
-phone APRS messaging to 1.83's feature set and was built from `ad342f9` in an
-isolated snapshot. Audit passed: payload 81,112 B, RX RAM 4,040 B, 6 hooks.
-Installer selection is MAIN only. The XIAO image, link2, APRSdroid and the
-install, live-check and rollback order are in [TESTING-1.84](../docs/TESTING-1.84.md).
+**MAIN 1.84-E00 installed, 2026-12-14.** 1.83 → 1.84 by remote entry.
+The `check-entry` round trip passed first, which is the first live proof of
+1.83 entry. The dry run selected MAIN only with 0 protected blocks, and the
+owner ran the write. Quick checks: NI7O4, disarmed, no fault, nothing
+pending, message state `MSG1` present and not authorized. Full readback was
+skipped. link2 is loaded quiet. XIAO `ad342f9` (phone messaging built in)
+and APRSdroid `7922e18` are installed. BLE failed to establish until the
+XIAO's external antenna was connected: the Pixel heard advertisements but
+logged `GATT_CONN_FAILED_ESTABLISHMENT`. With the antenna, Wi-Fi RSSI went
+from -77 to -37 dBm. The first RF message is pending: see
+[TESTING-1.84](../docs/TESTING-1.84.md) step 6.
 
 **Duplex link, 2026-12-14.** MAIN 1.83 with the [link1 RAM module](LINK.md#link1-ram-build--duplex-status)
 and XIAO link1-01 (OTA slot 1, valid) exchanged 18 acknowledged status
