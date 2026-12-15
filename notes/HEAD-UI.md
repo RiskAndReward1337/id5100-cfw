@@ -87,12 +87,27 @@ head's renderer. Static disassembly of the E8 head app; nothing run yet.
   `08085000` is erased but the stock updater neither erases nor writes it.
   Free head SRAM is unproven (app literals reach `20013464` of `20014000`).
 
-Minimal design, unbuilt: hook the receiver's bound check so offsets
-`0x1000..0x23FF` copy into the framebuffer and set a mode flag plus the
-redraw request; hook the display function so that mode skips the clear
-and renderer and only pushes. Needs: how to post the display task's event,
-the exit condition, a size estimate against the 108 bytes, and a simulator
-drill feeding frames through the real receiver.
+**Built and simulated** (`target/ui/head_fb.S`, 88 bytes at `08084F80`,
+16 bytes short of the label strings; not in any head release yet):
+
+- Receiver hook `08032060` (stock `movw r1,#0x444`): link offsets
+  `0x1000..0x23FF` copy into the framebuffer and set publish's pending
+  byte `20002B36`; other offsets continue stock.
+- Display hook `08031116` (stock `bl 080317F8`): with `"FB"` at MAIN block
+  `+0x43E` only push; otherwise stock clear, paint and push. MAIN switches
+  the mode through its ordinary block, so a reboot returns to stock.
+- `tools/headsim/fb_drill.py` drives the real receiver, publish and push:
+  a 5,120-byte frame in five 1 KiB link frames reached a modelled panel
+  (B1/13/1D command stream on FSMC) byte for byte. Window bounds, stock
+  offsets, the publish redraw and the stock fallback checked. A block
+  frame with `+5 == 2` makes publish take its full-copy path, which also
+  requests the redraw.
+
+Open: MAIN side (a sender for offsets ≥ `0x1000` through `FFF8FAE3`
+while SCI1 is idle, and the `"FB"` marker), the hardware test, and
+throughput: at 76,800 baud a full frame is about 0.67 s before escapes
+(`FD`–`FF` cost two bytes, and `FF` is an all-black column byte).
+Free head SRAM was not needed and remains unmeasured.
 
 ## Head boot and recovery
 
