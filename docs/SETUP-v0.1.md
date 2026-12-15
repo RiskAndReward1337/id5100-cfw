@@ -7,9 +7,9 @@ screen. Received APRS reaches APRSdroid over BLE KISS and the XIAO's Wi-Fi page.
 
 Today the bench radio runs MAIN 1.85, which starts link2 at boot, with rx6
 loaded into RAM on top over the debug cable. Since `4f44deb`,
-`--link-autoload` embeds rx6 itself. The **1.86-E00 candidate** built that
-way starts rx6 at boot and needs no RAM reload. It is built and audited but
-**not installed**: its install, recovery and APRS checks are open.
+`--link-autoload` embeds rx6 itself. **MAIN 1.86-E00**, built that way and
+installed on the bench radio on 2026-12-15, starts rx6 at boot and needs no
+RAM reload. Its boot-variation, recovery and APRS checks are open.
 
 This is an alpha for people who already build and flash this firmware, not
 a general release ([release limits](../notes/STATUS.md#release-limits)).
@@ -19,8 +19,8 @@ Read the [power warning](#power-the-alpha-limit) before wiring one in.
 
 | Path | On MAIN | After power cycle | Needs | Gives you |
 |---|---|---|---|---|
-| **link4 rx6 at boot** (1.86 candidate, not installed) | Built with `--link-msg --link-autoload` from `4f44deb` on | Starts by itself, quiet, no grant | XIAO; RTS05 for each grant; PC renderer with your head image | Received APRS and opt-in phone messaging, plus a screen mirror and web touch/HOME/DR/MENU/QUICK at 153,600 while granted |
-| **link4 rx6 in RAM** (bench today, on 1.85) | 1.85 companion build, then rx6 loaded with `tools/link0.py` | Reverts to link2; reload rx6 | Same, plus RTS05 for every load | Same as above |
+| **link4 rx6 at boot** (1.86, bench radio) | Built with `--link-msg --link-autoload` from `4f44deb` on | Starts by itself, quiet, no grant | XIAO; RTS05 for each grant; PC renderer with your head image | Received APRS and opt-in phone messaging, plus a screen mirror and web touch/HOME/DR/MENU/QUICK at 153,600 while granted |
+| **link4 rx6 in RAM** (on 1.85) | 1.85 companion build, then rx6 loaded with `tools/link0.py` | Reverts to link2; reload rx6 | Same, plus RTS05 for every load | Same as above |
 | **link2 at boot** (installed 1.85) | Built with `--link-msg --link-autoload` before `4f44deb` | Starts by itself | XIAO | Received APRS to APRSdroid and the page at 9600. Phone messages after a local `M`. No mirror, no remote input. |
 | **Standalone** | Built without `--link-msg` | n/a | Nothing | APRS on the radio. SCI4 untouched. Use it when no XIAO is wired. |
 
@@ -83,7 +83,7 @@ python3 tools/target/build_integrated.py --trigger "$trigger" \
   --link-msg --link-autoload --manifest work/companion/main.toml
 ```
 
-From `4f44deb` on this embeds link4 rx6. The 1.86 candidate used exactly
+From `4f44deb` on this embeds link4 rx6. The installed 1.86 used exactly
 this plus `--aprs-head-title` and `--reuse-generated` for private
 memory-name and PNW lists, which are optional ([STATUS](../notes/STATUS.md)). Run the audit and `install-select` against the radio's
 actual identity before writing. The updater contains vendor bytes; keep it private.
@@ -277,10 +277,9 @@ Receipts: [STATUS](../notes/STATUS.md) and [LINK](../notes/LINK.md#link4-ram--dt
 
 ## Open checks
 
-- **1.86 not installed.** Until it is, rx6 is RAM-only on the bench and a
-  power cycle drops it. After install: cold and warm boot, XIAO absent,
-  late and rebooting, unload then QUICK update, the QUICK `update_probe`
-  drill and an APRS regression pass.
+- **1.86 after install:** XIAO absent, late and rebooting; warm restart;
+  unload then a remote update; the QUICK `update_probe` drill; an APRS
+  regression pass. After boot APRS showed `off` with RX idle; check there.
 - **Grants need the debug cable** on every path. No on-radio grant exists.
 - **PC renderer and private head image** are required for the mirror and taps.
 - **Received APRS at 153,600:** drop counts under real traffic were not measured.
@@ -289,14 +288,12 @@ Receipts: [STATUS](../notes/STATUS.md) and [LINK](../notes/LINK.md#link4-ram--dt
 - **Unverified inputs:** HOME on screens other than Home, QUICK outside
   `1D`, long press, dials.
 - **Unexplained:** MAIN counted no fallback across an XIAO OTA reboot (rx5).
-- **Debug cable** dropped replies twice on 2026-12-15; a retry worked.
+- **Debug cable** dropped replies four times on 2026-12-15; each retry worked.
 - **Power isolation** ([above](#power-the-alpha-limit)).
 - **Boot-loaded links:** for 1.85 link2, cold boot, warm restart,
   simultaneous power-up, no-peer and late-XIAO behavior are only partly
   observed ([LINK](../notes/LINK.md#boot-loaded-link-link2-in-185-link4-from-4f44deb)).
-  For rx6 at boot, none of it is observed yet.
-- **Remote update entry** from 1.85: the platform gate passes the live 1.85
-  read; the first `check-entry` round trip on 1.85 is part of the 1.86 install.
+  For rx6 at boot: one boot after install, quiet with the XIAO present.
 - **Phone messaging TX:** one on-air send on 1.84 with local
   authorization. Independent decode and an ACK round trip remain open.
   Keep `PHONE_MSG_TX 0` unless you are testing it with authorization.

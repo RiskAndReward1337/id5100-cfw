@@ -306,9 +306,9 @@ of the window, copies and verifies, sets PROBE and publishes the pointer.
 `embed_link.py` and `audit_integrated.py` refuse an image whose
 `_remote_grant`, `_rin` or `_link_mode` bytes are nonzero, so remote input
 starts off until `tools/link0.py remote-auth`; the audit also checks the
-TXI4 DTC vector. The 1.86-E00 candidate built this way embeds rx6
-byte for byte (`b5b40bf7…`). It is not installed; the text below describes
-link2 as installed in 1.85.
+TXI4 DTC vector. MAIN 1.86-E00, built this way, embeds rx6 byte for byte
+(`b5b40bf7…`) and is installed on the bench radio ([STATUS](STATUS.md)).
+The text below describes link2 as installed in 1.85.
 
 The optional `--link-msg --link-autoload` profile packages the matching
 link2 binary as flash data. The service copies it into the existing module

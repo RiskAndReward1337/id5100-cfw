@@ -24,7 +24,7 @@ class DuplexLoader(unittest.TestCase):
             link.dbg.MOD_PTR: link.BASE.to_bytes(4, "big"), link.BASE: header,
             self.tick: bytes(range(32)), link.MSTPB_SCI4_BYTE: bytes(1),
             link.SCI4_SCR: b"\x30", link.dbg.DTCST: bytes(1),
-            link.MSG_BOX: bytes(4),
+            link.MSG_BOX: bytes(4), link.SERVICE_COOKIE: b"SVC1", link.MSG_STATE: bytes(4),
         })
         self.writes = []
         ranges = patch.object(link, "constant_ranges",
@@ -80,6 +80,24 @@ class DuplexLoader(unittest.TestCase):
         self.run_unload()
         self.assertIn(link.dbg.MOD_PTR, self.writes)
         self.assertEqual(self.ram[link.dbg.MOD_PTR], bytes(4))
+
+    def test_later_mains_pass_and_unstarted_service_refuses(self):
+        def check():
+            with patch.object(link, "symbol", side_effect=lambda e, n: self.tick if n == "_tick" else None), \
+                    patch.object(link.dbg, "peek", side_effect=lambda p, a, n: self.ram[a]):
+                link.idle_checks(self.port, want_ptr=True)
+        self.ram[0x8C060] = bytes(1)
+        for version in (b"1.86-E00", b"1.90-E00"):
+            with self.subTest(version=version):
+                self.ram[0xFFF00480] = version
+                check()
+        self.ram[0xFFF00480] = b"1.81-E00"
+        with self.assertRaisesRegex(SystemExit, "1.82-E00 or later"):
+            check()
+        self.ram[0xFFF00480] = b"1.86-E00"
+        self.ram[link.SERVICE_COOKIE] = bytes(4)
+        with self.assertRaisesRegex(SystemExit, "SVC1"):
+            check()
 
     def test_foreign_code_or_other_input_pins_refused(self):
         for addr, data in ((self.tick, bytes(32)), (0x8C060, b"\x21"), (link.BASE, bytes(16)),
@@ -145,6 +163,7 @@ class InstalledImage(unittest.TestCase):
             0xFFF00480: b"1.85-E00", 0x12422: bytes(1), link.dbg.MOD_PTR: link.BASE.to_bytes(4, "big"),
             link.MSTPB_SCI4_BYTE: b"\x08", link.SCI4_SCR: bytes(1), link.dbg.DTCST: bytes(1),
             link.MSG_BOX: bytes(4), link.HEAD_EVT: b"\x03\x12",
+            link.SERVICE_COOKIE: b"SVC1", link.MSG_STATE: bytes(4),
         })
         self.rin, self.grant = link.BASE + 0x220, link.BASE + 0x240   # writable .data, outside CODE
         self.writes = []

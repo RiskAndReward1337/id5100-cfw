@@ -120,10 +120,27 @@ def matches_link1(p: dbg.Port, image: Path | None) -> bool:
     return installed_is(p, image)
 
 
+SERVICE_COOKIE = 0x1C3F0   # "SVC1" once the integrated service has started
+
+
+def integrated_layout(ver: bytes) -> bool:
+    """MAIN 1.82-E00 or later: the integrated RAM layout this tool assumes."""
+    try:
+        major, minor = ver.decode("ascii").removesuffix("-E00").split(".")
+        return ver.endswith(b"-E00") and (int(major), int(minor)) >= (1, 82)
+    except (UnicodeDecodeError, ValueError):
+        return False
+
+
 def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = None) -> None:
+    # Gate on what the radio reports, not a version list: the integrated
+    # layout (1.82 on) and a started service. Module images carry their own
+    # link-time bounds, and load/remote commands compare the installed bytes.
     ver = dbg.peek(p, 0xFFF00480, 8)
-    if ver not in (b"1.82-E00", b"1.83-E00", b"1.84-E00", b"1.85-E00"):
-        raise SystemExit(f"MAIN is {ver!r}; expected MAIN 1.82 through 1.85")
+    if not integrated_layout(ver):
+        raise SystemExit(f"MAIN is {ver!r}; expected an integrated MAIN 1.82-E00 or later")
+    if dbg.peek(p, SERVICE_COOKIE, 4) != b"SVC1":
+        raise SystemExit("integrated service not running (no SVC1 cookie at 0x1C3F0)")
     for addr, want in IDLE:
         got = dbg.peek(p, addr, len(want))
         if addr == 0x8C060 and got == b"\x20" and want_ptr is not False:
@@ -291,7 +308,7 @@ def load(p: dbg.Port, path: Path) -> None:
 
 
 def status(p: dbg.Port, elf: Path) -> None:
-    if dbg.peek(p, 0xFFF00480, 8) in (b"1.84-E00", b"1.85-E00"):
+    if dbg.peek(p, MSG_STATE, 4) == MSG_STATE_MAGIC:
         print(msg_state(p))
     ptr = int.from_bytes(dbg.peek(p, dbg.MOD_PTR, 4), "big")
     on, scr = sci4_state(p)

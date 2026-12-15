@@ -8,22 +8,21 @@ specific notes retain historical receipts and must not override this page.
 
 | Item | State | Evidence |
 |---|---|---|
-| MAIN | 1.85-E00, companion profile (`--link-msg --link-autoload`), disarmed and fault-free after install | below, 2026-12-14 |
+| MAIN | **1.86-E00**, companion profile, rx6 at boot; disarmed, TX/RX fault 0, readback matched | 2026-12-15 below |
 | Head | 1.27-000, unchanged | |
-| Link at boot | link2 (9600, quiet, no input) loads itself at `1D000` | owner reboot, 2026-12-14 |
-| Link in use | **link4 rx6 RAM module** (`d47e98b`, SHA-256 `b5b40bf7…`), loaded over RTS05; lost at power cycle | 2026-12-15 below |
+| Link at boot | **link4 rx6** (`b5b40bf7…`) loads itself at `1D000`: quiet, no grant; a 5-minute grant stepped up to 153,600 with no RAM load | 2026-12-15 below |
 | XIAO | `d47e98b` web code on ota_1, valid (reports `ff8246b-dirty`: built before that commit, same contents) | 2026-12-15 below |
 | Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |
 | Standalone | Build profile without `--link-msg`; not the installed image | [SETUP-v0.1](../docs/SETUP-v0.1.md#the-three-paths) |
-| Next MAIN | **1.86-E00 candidate: rx6 at boot**, built and audited, not installed | 2026-12-15 below |
 
 Open, by path ([setup open checks](../docs/SETUP-v0.1.md#open-checks)):
-1.86: install by remote entry (`check-entry` round trip on 1.85 first), then
-boot with the XIAO absent, late and rebooting, unload then update, the QUICK
-`update_probe` drill (early boot changed) and an APRS regression pass.
-link4 rx6: RAM-only, debug-cable grant, PC renderer, APRS drops at 153,600
-unmeasured, ~260 ms tap latency unexplained. link2 boot path: cold/warm
-boot, simultaneous power-up, no-peer and late XIAO only partly observed.
+1.86: boot with the XIAO absent, late and rebooting; warm restart; unload
+then a remote update; the QUICK `update_probe` drill (early boot changed);
+an APRS regression pass. After boot `combined.py` showed APRS `off`, RX
+idle and 0 frames (1.85 after reboot: ready on A); check in that pass.
+link4 rx6: debug-cable grant, PC renderer, APRS drops at 153,600
+unmeasured, ~260 ms tap latency unexplained. The RTS05 debug link dropped
+replies four times on 2026-12-15; each retry worked.
 XIAO power: back-power path not established, no isolation. Phone messaging
 TX: one on-air send, no independent decode or ACK round trip. The owner
 reports extensive APRSdroid receive testing without RF transmission, with
@@ -31,7 +30,22 @@ no receipts recorded here.
 
 ## Evidence log (newest first)
 
-**MAIN 1.86-E00 candidate, 2026-12-15 (not installed).** Source `4f44deb`
+**MAIN 1.86-E00 installed, 2026-12-15.** Owner ran
+`work/plan186/install-186.sh` from 1.85 by remote entry. `check-entry`
+returned QUICK identity 1.85-E00 and normal NI7O4 (first remote entry on
+1.85). After unloading the boot-loaded link2 the write selected MAIN only, 0
+protected blocks, 3,643 data frames and the closing checksum acknowledged.
+After the reboot the script's first status got no reply (debug link); run
+again: version 1.86-E00, disarmed, TX phase 0 fault 0, RX fault 0, main-loop
+max gap 10 ms, settings kept (NI7O, 1800 s). `link0.py status` matched the
+embedded rx6 at `1D000`: quiet, SCI4 stopped, probe answered (1 accepted, 0
+errors, 0 invalid), 9600, no grant. Sampled readback matched 94,464 bytes.
+`remote-auth --minutes 5` (after `link0.py` dropped its version list, see
+below) stepped up to 153,600 with XIAO `granted` 1, 0 bad, no RAM load.
+`link0.py` now gates on an integrated MAIN 1.82-E00 or later plus the
+service's `SVC1` cookie, and shows message state when `MSG1` is present.
+
+**MAIN 1.86-E00 candidate, 2026-12-15.** Source `4f44deb`
 (`--link-autoload` embeds link4 rx6), built in the isolated snapshot
 `work/plan186/candidate` (private) with RX GCC 15.2.0 and the 1.85 flags:
 storage, head title and panel, native dial, reused private memory-name and

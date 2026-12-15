@@ -9,7 +9,8 @@ uses Icom’s existing hardware drivers.
 On the bench, a three-wire XIAO ESP32-C5 bridge connects the radio to
 APRSdroid and a browser. The browser shows the head screen and accepts
 taps during a timed grant. A PC renders the display using your head 1.27
-image. Reload link4 over the debug cable after each power cycle.
+image. MAIN 1.86 starts link4 at boot; on 1.85 it is reloaded over the
+debug cable after each power cycle.
 
 > Back up your codeplug and keep the official updater before you flash. The
 > official updater restored MAIN after an interrupted write on the bench.
@@ -24,7 +25,7 @@ without running it. No Icom firmware or updater is included.
 
 | Path | Survives power cycle | What you get |
 |---|---|---|
-| **link4 rx6** (bench today: in RAM on 1.85; at boot in the 1.86 candidate, not yet installed) | In RAM: no, reload over the debug cable. 1.86: yes | Adds a browser mirror, taps and keys to the link2 features. The radio link steps up to 153,600 baud during remote control. |
+| **link4 rx6** (at boot on 1.86, the bench radio; or in RAM on 1.85) | 1.86: yes. In RAM: no, reload over the debug cable | Adds a browser mirror, taps and keys to the link2 features. The radio link steps up to 153,600 baud during remote control. |
 | **link2 at boot** (installed 1.85) | Yes | Received APRS to APRSdroid (BLE KISS) and a Wi-Fi map and heard list at 9600. Opt-in phone messaging. No mirror, no remote input. |
 | **Standalone** | Yes | The radio's own APRS. No XIAO, SCI4 untouched. |
 
