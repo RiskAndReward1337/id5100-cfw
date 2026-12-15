@@ -8,7 +8,7 @@ specific notes retain historical receipts and must not override this page.
 
 | Item | State | Evidence |
 |---|---|---|
-| MAIN | **1.87-E00** (`07ae41a4…`), companion profile with MENU > Modchip, rx7 at boot; disarmed, TX/RX fault 0, sampled readback matched | 2026-12-15 below |
+| MAIN | **1.88-E00** (`f1a19ee8…`, from `19ac710`), companion profile with MENU > Modchip, rx7 at boot; disarmed, TX/RX fault 0, sampled readback matched; Modchip page owner-checked on the radio | 2026-12-15 below |
 | Head | **1.28-000** (menu slots), `update_head.py` by remote entry; identity read back 1.28-000 | 2026-12-15 below |
 | Link at boot | **link4 rx7** (`22bd19f5…`) loads itself at `1D000`: quiet, no grant; companion block `LCB1` at `1E7C0` counting, XIAO heard | 2026-12-15 below |
 | XIAO | `504646b` on ota_1, valid (answers the rx7 info request; page points at MENU > Modchip) | OTA 2026-12-15 |
@@ -29,6 +29,21 @@ reports extensive APRSdroid receive testing without RF transmission, with
 no receipts recorded here.
 
 ## Evidence log (newest first)
+
+### 2026-12-15: MAIN 1.88 (Modchip page fixes)
+
+1.87 on hardware: the Modchip page had no OK button (stock writes `0x23`
+in header byte 1 on screen 36, so the page was never marked as a panel)
+and BACK/MENU did nothing (stock has no behavior for free screen 36); the
+OK touch zone worked and granted. 1.88 (`19ac710`) presents the page as
+Version (85) and pops it itself (FFF54081, from the tick). Simulator: the
+live block re-run through the fixed code draws a stock-style list with OK.
+Installed by remote entry (3,653 frames), sampled readback 97,280 bytes
+matched, disarmed, faults 0, rx7 at boot; the owner reports the page works.
+Debug replies dropped while the open page kept SCI4 busy; after `unload`
+stopped SCI4 they came back. The web head cannot drive this page: rx7
+accepts only MENU and QUICK on class-1D screens (the APRS TX guard). Left
+as is, by the owner's choice.
 
 ### 2026-12-15: MAIN 1.87 + head 1.28 + XIAO 504646b (MENU > Modchip)
 
