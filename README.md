@@ -27,14 +27,21 @@ it is unpacked, never run. Install with the native Linux installer, no Wine.
 No Icom updater, firmware image, raw updater capture or personal radio dump is
 distributed here.
 
-## Phone and Wi-Fi bridge (experimental)
+## Companion chip v0.1 (alpha)
 
-A Seeed XIAO ESP32-C5 wired to the MAIN debug pads forwards received APRS
-frames to APRSdroid as a Bluetooth LE KISS TNC. It also joins home Wi-Fi
-with a live map and heard list, and its firmware updates over Wi-Fi. It is
-receive-only. See [hardware/xiao-kiss](hardware/xiao-kiss/README.md). Read the
-[back-power caveat](notes/APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault)
-before wiring one permanently.
+A Seeed XIAO ESP32-C5 wired to three MAIN debug pads. MAIN builds come in
+three link paths. Setup, commands, tested scope and open checks are in
+**[SETUP-v0.1](docs/SETUP-v0.1.md)**.
+
+| Path | Survives power cycle | What you get |
+|---|---|---|
+| **link4 rx6 RAM module** (current bench setup) | No: reload over the debug cable | Everything below plus a live head-screen mirror and web touch and keys at 153,600, only while granted over the debug cable. Needs a PC running the renderer with your own head 1.27 image. |
+| **1.85 link2 autoload** | Yes | Received APRS to APRSdroid (BLE KISS) and a Wi-Fi map and heard list at 9600. Opt-in phone messaging. No mirror, no remote input. |
+| **Standalone** | Yes | The radio's own APRS. No XIAO, SCI4 untouched. |
+
+XIAO power is the alpha limit: with the XIAO powered, radio state survived
+a DC pull and latched an RX fault, and that path is not yet understood
+([details](docs/SETUP-v0.1.md#power-the-alpha-limit)).
 
 ## Demo
 
@@ -53,25 +60,23 @@ head 1.27-000.
 ![XIAO web page with live map, heard list and mirrored head](notes/assets/xiao-page.gif)
 
 **Station settings under MENU > APRS** and **Version and About** are still
-camera captures of the LCD: the mirror renders the home, APRS panel and
-detail screens, but MAIN's stock menu screen (block class `06`) faults the
-head painter under emulation, so the page holds its last frame there. See
+camera captures of the LCD. The renderer used to fault on the stock menu
+screen (class `06`). It draws it now, so these can be re-recorded. See
 [the mirror notes](notes/LINK.md#display-mirror).
 
 ![MENU > APRS and station settings](notes/assets/aprs-menu.gif)
 
 ![Version page and About](notes/assets/aprs-about.gif)
 
-## MAIN 1.80
+## APRS on either side (since MAIN 1.80)
 
 In dual watch, press **F-3 → APRS** on either focused FM side. Its dial
 cycles three channels. Tap the focused APRS half for Last Heard, AUTO and
 BEACON. Press APRS again to return to your repeater. The other dial keeps
 working normally. [Testing steps](docs/TESTING-1.80.md) cover both sides
 and [channel banks](notes/APRS-DIAL.md#optional-channel-bank) explain how
-to compile a custom receive list. Head 1.27 stays installed. MAIN 1.80
-booted on the attached radio. The new controls and RF paths still need
-bench testing.
+to compile a custom receive list. Head 1.27 stays installed. The A/B
+controls and RF paths in the 1.80 checklist still need bench testing.
 
 ## Earlier builds
 
@@ -97,11 +102,13 @@ release qualification: [status and limits](notes/STATUS.md).
 
 | Need | Read |
 |---|---|
+| Set up the XIAO companion (v0.1) | [Companion setup](docs/SETUP-v0.1.md) |
 | Build locally from an official updater | [Build guide](docs/BUILD.md) |
 | Install (native, recommended), operate and restore | [Operator guide](docs/INSTALL.md) |
 | Iterate with RAM modules and host previews | [Development](docs/DEVELOPMENT.md) |
 | Contribute or run tests without a radio | [Contributing](CONTRIBUTING.md) |
 | Technical addresses, hooks and RAM | [Architecture map](OVERVIEW.md) |
+| Current checkpoint and evidence | [Status](notes/STATUS.md) |
 | Current work and nice-to-haves | [Roadmap](notes/ROADMAP.md) |
 | ESP32 Bluetooth board for the UT-133 socket (design conjecture) | [UT-133 replacement](hardware/ut133-esp32/README.md) |
 | Research and implementation evidence | [Notes index](notes/README.md) |

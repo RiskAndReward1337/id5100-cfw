@@ -40,10 +40,11 @@ instructions or hardware authorization; current limits come from STATUS.
 |---|---|
 | [FIRMWARE-ARCH](FIRMWARE-ARCH.md) | Ghidra import, peripherals, pins, tasks, TX/GPS/PTT traces |
 | [TARGET-CODE](TARGET-CODE.md) | Caves, word order, calling conventions, linker constraints |
-| [ID5100RX](../hardware/xiao-kiss/README.md) | XIAO BLE KISS build and phone checks |
+| [SETUP-v0.1](../docs/SETUP-v0.1.md) | Companion setup: link4 rx6 RAM, link2 autoload and standalone paths, open checks |
+| [ID5100RX](../hardware/xiao-kiss/README.md) | XIAO app: BLE KISS, Wi-Fi page, OTA, trust boundary |
 | [HARDWARE](HARDWARE.md) | CPU and part inventory, MAIN debug pads (CP317–CP327), [XIAO ESP32-C5 wired test](HARDWARE.md#xiao-esp32-c5-wired-test) |
 | [MODCHIP-PLAN](MODCHIP-PLAN.md) | Standalone and companion releases, RAM budget, switched power and USB service |
-| [LINK](LINK.md) | MAIN to XIAO SCI4 link: framing, display mirror, link0 module, live head screen |
+| [LINK](LINK.md) | MAIN to XIAO SCI4 link: framing, mirror, link0–link4 modules, boot-loaded link2, remote input |
 | [PATCHER](PATCHER.md) | Manifest roles, validation, active entry point |
 | [MAIN-LINK](MAIN-LINK.md) | MAIN↔head framing, shared store, inbound field map |
 | [SD-FAT](SD-FAT.md) | Task-owned asynchronous file jobs |

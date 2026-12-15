@@ -184,7 +184,7 @@ This implicates activity outside the D6 reply alone. The coupling path,
 audibility during mirror-only operation and behavior with phone connected
 remain unresolved. Avoid continuous debug polling during listening tests.
 
-## Phone messaging (built, host-tested, not installed)
+## Phone messaging
 
 APRSdroid addressed messages and acks reach RF through MAIN's existing
 runner. Every layer is opt-in and each layer re-checks the request. Code:
@@ -298,7 +298,7 @@ sent, failed, rejected and reasons. Only a returning ACK proves delivery.
 - Building a 1.84 candidate through `build_integrated.py` without
   overwriting the 1.83 release outputs.
 
-## Boot-loaded link2 (offline prototype)
+## Boot-loaded link2 (installed in 1.85)
 
 The optional `--link-msg --link-autoload` profile packages the matching
 link2 binary as flash data. The service copies it into the existing module
@@ -518,7 +518,7 @@ reply cannot establish support for CAPS or a baud change.
 KEY are refused unless "Remote" is on in MENU > APRS. It defaults off, isn't
 saved, and is cleared by power-on. On the XIAO, TCP port 5100 bridges
 DBG_REQ/RSP after a token handshake, and `dbg.Port` would accept
-`socket://192.168.1.40:5100`, so every existing tool runs over Wi-Fi. MAIN
+`socket://<xiao-address>:5100`, so every existing tool runs over Wi-Fi. MAIN
 flashing stays on the DATA jack (stock QUICK updater).
 
 **Same build:** the RX_FAULT fixes (the aprsrx stop and clearing MOD_PTR on

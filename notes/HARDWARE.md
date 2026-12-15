@@ -167,10 +167,11 @@ the initial version, zero module pointer and 0x1C318 word, MSTPCRB
 FFFF7F09, P0.DDR/ICR 00/00 and bytes 00/0C at 0x871E8/0x8721D.
 No RF, flash or EEPROM writes. Neither RAM program persists across a
 real reset. However, with the XIAO powered, a radio DC pull kept RAM and
-peripheral state byte for byte. D6 back-powers the MCU through the
-CP326 pull-up (confirmed). See [the RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
-This test covered one burst only. Sustained traffic, BLE,
-KISS and phone messaging remain untested.
+peripheral state byte for byte. Neither signal wire was isolated and
+off-state current was not measured, so the back-power path is not
+established. See [the RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
+This test covered one burst only. Later link, BLE and messaging results
+are in [STATUS](STATUS.md).
 
 Private bench artifacts (SHA-256, relative to the directory above):
 

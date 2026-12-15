@@ -4,9 +4,33 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
+## Current checkpoint (2026-12-15)
+
+| Item | State | Evidence |
+|---|---|---|
+| MAIN | 1.85-E00, companion profile (`--link-msg --link-autoload`), disarmed and fault-free after install | below, 2026-12-14 |
+| Head | 1.27-000, unchanged | |
+| Link at boot | link2 (9600, quiet, no input) loads itself at `1D000` | owner reboot, 2026-12-14 |
+| Link in use | **link4 rx6 RAM module** (`d47e98b`, SHA-256 `b5b40bf7…`), loaded over RTS05; lost at power cycle | 2026-12-15 below |
+| XIAO | `d47e98b` web code on ota_1, valid (reports `ff8246b-dirty`: built before that commit, same contents) | 2026-12-15 below |
+| Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |
+| Standalone | Build profile without `--link-msg`; not the installed image | [SETUP-v0.1](../docs/SETUP-v0.1.md#the-three-paths) |
+
+Open, by path ([setup open checks](../docs/SETUP-v0.1.md#open-checks)):
+link4 rx6: RAM-only, debug-cable grant, PC renderer, APRS drops at 153,600
+unmeasured, ~260 ms tap latency unexplained. link2 boot path: cold/warm
+boot, simultaneous power-up, no-peer and late XIAO only partly observed.
+XIAO power: back-power path not established, no isolation. Phone messaging
+TX: one on-air send, no independent decode or ACK round trip. The owner
+reports extensive APRSdroid receive testing without RF transmission, with
+no receipts recorded here.
+
+## Evidence log (newest first)
+
 **link4 rx6 live, 2026-12-15.** rx5 was reloaded after the power cycle
 (rebuilt from `03189e7`, hash matched `06663369…`), then replaced by rx6
-(`d47e98b`, link4.bin sha256 `b5b40bf7…`, 5,072 bytes) with the XIAO on the
+(`d47e98b`, link4.bin sha256 `b5b40bf7…`, 5,072 bytes; an independent
+isolated RX GCC 15.2.0 rebuild matched byte for byte) with the XIAO on the
 same commit by OTA (ota_1, valid). rx6 reports the remote grant as stats
 bit1, sends one stats frame when it ends, and polls every ~50 ms at 153,600
 (measured 19 polls/s). A live 1-minute `remote-auth --minutes 1` cleared the
@@ -76,7 +100,7 @@ byte in its read-only sections.
 from 1.84 in window 6. All 3,637 frames and closing checksum acknowledged.
 NI7O4 returned disarmed, APRS off, no pending request or RX/TX fault.
 Sampled readback matched 92,928 bytes including the changed blocks.
-[Boot-loaded link2](LINK.md#boot-loaded-link2-offline-prototype) appeared at
+[Boot-loaded link2](LINK.md#boot-loaded-link2-installed-in-185) appeared at
 1D000 without a host load. One accepted reply, zero errors or invalid
 replies, SCI4 stopped, phone disconnected and messaging unauthorized.
 After a separate owner reboot, read-only status before any host probe
@@ -146,7 +170,7 @@ soak, closed-case range, and APRSdroid's null-pointer crash on beacon
 send when no link is up (`BluetoothLETnc.scala:342`).
 
 **XIAO Wi-Fi and OTA, 2026-12-13.** The XIAO runs BLE KISS together with
-a station on the home Wi-Fi (`192.168.1.40`), a web map and heard list,
+a station on the home Wi-Fi, a web map and heard list,
 and token-gated OTA with rollback. USB was used once to install the new
 partition layout. The first OTA (`ota_0` to `ota_1`) took 40 s, and BLE
 and frames resumed. See the [XIAO README](../hardware/xiao-kiss/README.md#wi-fi-web-ui-and-ota).
@@ -612,7 +636,9 @@ release or close the device gaps below.
   hardware evidence. RX is fixed to A and APRS frequency remains 144.390 MHz.
   Both-band busy inhibition can block on the other band.
 - Last Heard is implemented. Distance and bearing still need hardware
-  validation. Messages and SmartBeaconing remain future work.
+  validation. On-radio messaging and SmartBeaconing remain future work.
+  Phone messaging through the XIAO is built; one on-air send (1.84) is
+  recorded, without independent decode or an ACK round trip.
 - A main-loop hang while keyed holds TX on 1.58 and earlier. 1.59 resets
   MAIN after 1 s keyed without a foreground pass (bench, above). Solved for
   foreground hangs; a hang with interrupts masked is not covered.

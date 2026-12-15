@@ -15,22 +15,28 @@ experiments where the interface allows. Keep armed state and explicit actions
 visible on the radio. Publish original source and guarded local generation,
 never vendor images.
 
-## Companion integration after 1.84
+## Companion v0.1: link4 rx6 on MAIN 1.85 (current)
 
-1. Verify the boot-loaded link2 profile in isolation, including embedded
-   module identity and updater compatibility. Retain the standalone build.
-2. Check cold and warm startup with and without the companion, quiet idle,
-   late companion power, explicit unload and recovery. Keep link3 as a
-   separate RAM experiment until input authorization and release are tested.
-3. With separate owner authorization, verify a dummy-load decode and the
-   return ACK through APRSdroid. Measure link throughput and audio noise
-   before deciding whether to spend RAM on a faster resident transport.
-4. link4 (RAM, DTC at 153,600) runs clean with rx6 (grant shown on the
-   page, ~50 ms polls, framebuffer poll 50 ms, `remote-auth --minutes`).
-   Next: dropped frames under APRS traffic. Tap latency stays ~260 ms to a
-   screen change; find where after MAIN applies the press before touching
-   poll or reply timing again. Then the resident link v1 with ESP-driven
-   pages ([LINK](LINK.md)).
+Setup and scope: [SETUP-v0.1](../docs/SETUP-v0.1.md). Receipts: [STATUS](STATUS.md).
+
+1. [x] 1.85 companion build installed; link2 loads itself at boot
+   (seen after install and after one owner reboot).
+2. [x] link4 rx6 RAM: 153,600 DTC transmit, mirror through the PC renderer,
+   web touch and HOME/DR/MENU/QUICK under a debug-cable grant, grant
+   expiry shown on the page, `remote-auth --minutes`.
+3. [ ] Received APRS at 153,600: drop counts under real traffic.
+4. [ ] Tap latency (~260 ms to a screen change): find where the time goes
+   after MAIN applies the press before changing poll or reply timing.
+5. [ ] link2 boot path: cold and warm start with and without the XIAO,
+   simultaneous and late XIAO power, quiet idle, unload and recovery.
+6. [ ] Unverified inputs: HOME off Home, QUICK outside `1D`, long press, dials.
+7. [ ] With separate owner authorization: dummy-load decode and an
+   APRSdroid ACK round trip for phone messaging.
+
+Future work: a resident link4 (loaded at boot instead of link2), an
+on-radio remote-control grant, the switched and isolated XIAO power
+carrier, and the resident link v1 with XIAO-driven pages
+([LINK](LINK.md#resident-link-v1-proposal-not-built), a proposal).
 
 ## Completed: clean source publication
 
@@ -46,11 +52,12 @@ Procedure and receipts: [publishing guide](../docs/PUBLISHING.md).
       due beacon, 32-bit millisecond wrap.
 - [ ] CI cross-build with `rx-elf-gcc`, platform verifier and image audit, so
       guard tests stop skipping.
-- [ ] Byte-identical refactors, each accepted by an unchanged 1.58 image:
+- [ ] Byte-identical refactors, each rebuilding the current image unchanged:
       one `stock_map.h` for every stock address read (with evidence note);
       `beacon_run.c` reduced to the integrated variant; remove unused
       `aprs_lifecycle.c`; move experiment modules to `target/lab/`.
-- [ ] Tags: `stable` on the 1.57 / 1.24 rollback pair, `next` on 1.58.
+- [ ] Release tags: none exist. Tagging is an owner decision, separate
+      from source publication (the old `stable` 1.57 / `next` 1.58 plan is stale).
 
 ## B. Bench session (owner present)
 
@@ -65,7 +72,7 @@ Tools: `target/modules/hangtest` and `tools/hang_bench.py` (receipts in
 - [ ] Non-TX daily-use checks: Menu, OK, Apply, Back, stock Version, RMU1
       load/unload, editor cancel, boot/reset, GPS loss and recovery.
 
-## C. Build 1.59 (one bench cycle)
+## C. Watchdog and dead-man (built in 1.59–1.60)
 
 - [x] Dead-man (source, host-tested): the CMT0 IRQ counts 10 ms ticks since
       the last foreground pass; keyed (`12422` bit 7 or `11FDD`) for 1 s
@@ -80,10 +87,12 @@ Tools: `target/modules/hangtest` and `tools/hang_bench.py` (receipts in
       the TX path is idle, and commands pressed during a clock fault drop.
 - [ ] App CRC check in `plat_entry`; mismatch enters the stock boot server.
       Prove it with a deliberately corrupted image.
-- [ ] Main-loop stall maxima on the status page (RAM and `combined.py` done).
-- [ ] Full pre-flash checks ([BUILD](../docs/BUILD.md), [INSTALL](../docs/INSTALL.md)).
+- [ ] Main-loop stall maxima on the radio status page (`combined.py status`
+      already reports `main_loop`).
+- [x] Full pre-flash checks are run per install ([BUILD](../docs/BUILD.md),
+      [INSTALL](../docs/INSTALL.md)); 1.84 and 1.85 receipts in STATUS.
 
-## C2. Build 1.60: drive feedback (2026-12-09)
+## C2. Drive feedback (built in 1.60–1.64)
 
 - [x] Monitor default page, Menu → Station setup / Status details, F3
       `APRS!` while TX band or frequency holds a due beacon (host-tested).
@@ -138,8 +147,8 @@ recovery drill after install because the dial hook site changed.
 - [ ] Review opposite-band carrier gating independently of stock TX ownership.
 - [ ] Settings persistence and cleanup under load; interrupted-write case.
 - [ ] Stationary soak and a drive with the dashboard configured.
-- [ ] Move `stable` to 1.59; tag the first source release with commit,
-      toolchain and artifact hashes and any unperformed checks.
+- [ ] Tag a firmware release (owner decision) with commit, toolchain and
+      artifact hashes and any unperformed checks.
 
 Existing host tests and past RF success do not replace these device checks.
 
@@ -180,24 +189,24 @@ Receive only; no TX authorization involved. [ACARS](ACARS.md)
    on-radio SD log would need stock's file-job queue ([SD-FAT](SD-FAT.md)).
 5. Own-packet-heard feedback, clearer data-band and mute controls; then
    messages, ACK/retry, QSY and KISS. [Comparison](APRS-UI.md#feature-comparison)
-6. Phone link. [ID5100RX](../hardware/xiao-kiss/README.md) delivers live RF
-   frames to APRSdroid over BLE KISS. It also serves a Wi-Fi map and heard list,
-   and the XIAO updates over Wi-Fi with rollback ([STATUS](STATUS.md)). Phone
-   TX stays disabled pending separate validation and rate limits. In order:
-   1. [ ] Reproduce a warm restart on installed 1.83 with active sampling.
-      Live RAM cleanup and normal startup passed for the
+6. Phone link. Current state is the companion v0.1 section above; these
+   are the remaining items outside it. Phone messaging TX is built, opt-in at
+   every layer, and had one authorized on-air send (1.84).
+   1. [ ] Reproduce a warm restart with active sampling on the installed
+      build. Live RAM cleanup and normal startup passed for the
       [RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
    2. [ ] Identify any off-state current path before selecting isolation
-      or switched power. Verify independent USB recovery and power sequencing.
-   3. [ ] Validate the [duplex link](LINK.md#link1-ram-build--duplex-status) with a subscribed phone and check audio noise.
-      Remote radio development. Option A: ser2net on a small box
-      holding the RTS05, with `socket://` support in `dbg.Port`.
-      Option B: a MAIN build with a debug transport on SCI4 and a
-      resident KISS forwarder. MAIN flashing stays on the DATA jack either
-      way. Owner decision pending.
+      or switched power. Verify independent USB
+      recovery and power sequencing.
+   3. [x] Duplex link with a subscribed phone (link1, 2026-12-14; link4 rx6
+      return path at 153,600). [ ] Audio noise not checked.
+      Remote radio development, owner decision pending. Option A: ser2net on
+      a small box holding the RTS05, with `socket://` support in `dbg.Port`.
+      Option B: a MAIN build with a debug transport on SCI4. MAIN flashing
+      stays on the DATA jack either way.
    4. [ ] APRSdroid `ble-uart-profiles`: null-pointer crash in
       `BluetoothLETnc.scala:342` when a beacon fires before the link is up.
-   5. [ ] Soak test and closed-case range test.
+   5. [ ] Recorded soak and closed-case range test.
 
    The external [DATA jack alternative](ESP32-BLE.md) needs debug/KISS
    sharing on SCI5. The UT-133 socket's UART is MAIN SCI6, not the head.

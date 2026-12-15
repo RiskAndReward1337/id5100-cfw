@@ -32,8 +32,9 @@ stop anything else using RTS05.
 ## 1. XIAO (Wi-Fi OTA, no radio involvement)
 
 ```sh
-hardware/xiao-kiss/ota.sh 192.168.1.40 work/release184/release/xiao_kiss-phonemsg.bin
-curl -s http://192.168.1.40/api/status | jq '{ota_state, partition, phone_msg}'
+xiao='YOUR_XIAO_ADDRESS'
+hardware/xiao-kiss/ota.sh "$xiao" work/release184/release/xiao_kiss-phonemsg.bin
+curl -s "http://$xiao/api/status" | jq '{ota_state, partition, phone_msg}'
 ```
 
 Accept when `ota_state` is `valid`, `phone_msg.enabled` is 1, BLE KISS RX
@@ -147,4 +148,4 @@ python3 tools/link0.py msg-auth          # 30 minutes; prints the state
   repository's `aprsdroid-release-7-24-25-latest.apk` is the fallback.
 
 Record results in [STATUS](../notes/STATUS.md) and
-[LINK](../notes/LINK.md#phone-messaging-built-host-tested-not-installed).
+[LINK](../notes/LINK.md#phone-messaging).

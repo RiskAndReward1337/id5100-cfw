@@ -152,4 +152,10 @@ reserved u16 +54 is wait reason. State revisions must match all readers.
 - SD SCI0 task-owned asynchronous FAT (`SD-FAT`); never synchronous FS calls
   from hooks. APRS persistence uses a private data-flash journal outside stock EEPROM (`SETTINGS-STORAGE`).
 - MAIN/head SCI1 (`MAIN-LINK`); UT-133 SCI6, sibling project not a dependency.
+- XIAO link on SCI4 (`LINK`, `docs/SETUP-v0.1.md`): standalone builds leave
+  SCI4 alone; `--link-msg --link-autoload` copies link2 into `1D000` at boot;
+  link4 rx6 is RAM-only (image `1D000..1E3CF`, `1E448..1E6DF` TX buffer, DTC
+  vector at `1D3A0`) and overlaps the wired update-entry utility at `1E400`:
+  unload before update. Remote input needs a debug-cable grant; the mirror
+  needs the PC renderer and a private head image.
 - Hardware pads/recovery: `HARDWARE`, `HEAD-UI` evidence notes.

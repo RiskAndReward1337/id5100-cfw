@@ -1,32 +1,38 @@
-# ID5100RX · receive-only APRSdroid bridge
+# ID5100RX · XIAO ESP32-C5 companion
 
-This bench build pairs a temporary NI7O4 tick module with an ESP-IDF application
-for the [wired XIAO ESP32-C5](../../notes/HARDWARE.md#xiao-esp32-c5-wired-test).
-The module occupies the RAM module slot until restart. The XIAO image
-requires a separate flash installation. There is no MAIN or head image change.
+ESP-IDF application for a Seeed XIAO ESP32-C5 wired to the
+[MAIN debug pads](../../notes/HARDWARE.md#xiao-esp32-c5-wired-test). It is a
+BLE KISS TNC for APRSdroid, a Wi-Fi map and heard list, the relay for the
+head-screen mirror and web input, and it updates itself over Wi-Fi.
+**Setup, the three MAIN link paths and acceptance checks:
+[SETUP-v0.1](../../docs/SETUP-v0.1.md).** This page covers the XIAO itself.
+
+| MAIN side | Link | What this app does with it |
+|---|---|---|
+| link4 rx6 RAM module (v0.1, loaded with `tools/link0.py`) | 9600, steps up to 153,600 | Frames, display block, status, grant flag, web input, step-up |
+| 1.85 boot-loaded link2 | 9600 | Frames, status, phone-message offers. No display, no input |
+| Standalone build | none | Nothing; leave the XIAO unwired |
 
 ## Data path
 
-The module follows new committed ARX1 slots while the receiver is running.
-It skips old slots at startup and counts overwritten or invalid records.
-It sends one byte per available tick on SCI4 (CP322 to D7, 9600 8N1).
-The internal wire format uses SLIP escaping around AX.25 and a fresh
-CRC-16/X-25 in little-endian order. No interrupt vectors or DMA are changed.
-The original kissrx module stops SCI4 after each burst. The display
-streamers keep it running and must be removed with tools/link0.py.
+MAIN sends SLIP-framed records on SCI4 (CP322 to D7) with a fresh
+CRC-16/X-25: AX.25 frames, display runs and commits, stats, polls and
+results ([protocol](../../notes/LINK.md)). The XIAO replies on D6, driven
+open-drain only while it sends, and paces each byte at 2.5 ms because MAIN
+reads one byte per pass. Replies answer a poll's challenge. Inputs go first,
+and routine replies stay at most one per 0.5 s.
 
-The XIAO checks the CRC, strips it, and emits KISS port 0 data over
-BLE notifications, split at ATT MTU minus three. One client can subscribe,
-with or without pairing. Pairing is Just Works and bonds persist in NVS
-across reboots and OTA. A phone holding a stale key triggers repeat
-pairing, which drops the old bond and re-pairs. Any nearby client can take
-the slot and see received frames.
-Writes are counted and discarded. There is no command interpreter or RF send
-path. The [link1 status exchange](../../notes/LINK.md#link1-ram-build--duplex-status)
-reports only the subscription flag and a sequence number to MAIN on D6.
-The app disables D6 between replies. Boot messages may
-still appear there during reset. UART congestion or a slow phone can drop
-packets. The USB log reports queueing, not phone delivery.
+Received AX.25 goes out as KISS port 0 over BLE notifications, split at
+ATT MTU minus three. One client can subscribe, with or without pairing.
+Pairing is Just Works, and bonds persist in NVS across reboots and OTA. A
+phone with a stale key triggers repeat pairing. Any nearby client can take
+the slot and see received frames. UART congestion or a slow phone can drop
+packets; the USB log reports queueing, not phone delivery.
+
+Phone writes are discarded unless `PHONE_MSG_TX` is 1. Then addressed
+messages and ACKs are offered to MAIN, which still refuses them unless the
+radio was locally authorized ([phone messaging](../../notes/LINK.md#phone-messaging)).
+Boot messages may appear on D6 during reset.
 
 Use the APRSdroid BLE KISS profile with service
 `00000001-ba2a-46c9-ae49-01b0961f68bb`, writable characteristic
@@ -34,11 +40,10 @@ Use the APRSdroid BLE KISS profile with service
 
 ## Wi-Fi, web UI and OTA
 
-The XIAO joins the home Wi-Fi as station `id5100`. It was at `192.168.1.40`
-on 2026-12-13. The router assigns the address, so find it by MAC
-`10:bd:a3:c9:87:34` if it moves. Credentials and the OTA token are in
-`main/local_config.h`, which is gitignored. Copy `local_config.example.h` to
-create it. The build fails without it.
+The XIAO joins the Wi-Fi in `main/local_config.h` (gitignored; copy
+`local_config.example.h`, the build fails without it) as station `id5100`.
+Find its address from your router. `local_config.h` holds the SSID,
+passphrase and `OTA_TOKEN`, and every built image contains them.
 
 | Path | Purpose |
 |---|---|
@@ -53,24 +58,35 @@ create it. The build fails without it.
 | `POST /api/key?k=menu\|home\|dr\|quick` | A hard key for the screen shown; 409 until a screen is mirrored |
 | `GET /api/touch/pending`, `POST /api/input` | Renderer side of tap decoding, with `X-Token` |
 
-Wi-Fi modem sleep is off (`esp_wifi_set_ps(WIFI_PS_NONE)`; the XIAO runs on
-radio power): HTTP round trips dropped from ~83 to ~26 ms. Status `ps`
-shows the mode actually in force, in case BLE coexistence refuses it.
+Wi-Fi modem sleep is off (`esp_wifi_set_ps(WIFI_PS_NONE)`): HTTP round
+trips dropped from ~83 to ~26 ms. Status `ps` shows the mode actually in
+force, in case BLE coexistence refuses it.
 
-The radio side of the head mirror uses the `link0` or `link1` RAM module and its
-[protocol](../../notes/LINK.md). Run the renderer with
-`work/venv/bin/python tools/headsim/live.py --xiao <ip>` (polls every 20 ms
-by default). The page draws a pixel-exact head screen above the heard list.
-Time web input end to end with `python3 tools/tap_latency.py`.
+The head mirror needs link4 rx6 on MAIN and the PC renderer
+(`tools/headsim/live.py`, with your head 1.27 image). The XIAO only relays
+the display block, and the page paints the renderer's framebuffer (polled
+every 50 ms). Hard keys need only the mirrored screen class. Taps need the
+renderer to decode them. Time web input end to end with
+`python3 tools/tap_latency.py --xiao <xiao-ip>`. Steps:
+[SETUP-v0.1](../../docs/SETUP-v0.1.md#5-renderer).
 
-Update with `hardware/xiao-kiss/ota.sh <ip>`. It pushes
-`work/xiao-web/build/xiao_kiss.bin` and waits for the new slot to report in.
-A new image boots pending. It marks itself valid only after it gets an IP
-and starts the HTTP server, so a build that can't get back on Wi-Fi rolls
-back at the next reset. Only the first installation needs USB.
+Update with `hardware/xiao-kiss/ota.sh <xiao-ip> [image.bin]`. It pushes the
+image and waits for the new slot to report in. A new image boots pending.
+It marks itself valid only after it gets an IP and starts the HTTP server,
+so a build that can't get back on Wi-Fi rolls back at the next reset. Only
+the first installation needs USB.
 
-Anyone on the LAN can read the frames page. Only OTA requires the token.
-Plain HTTP carries the token, which fits a home LAN and nothing wider.
+### Trust boundary
+
+Plain HTTP on a trusted home LAN, nothing wider. Without a token, anyone on
+the LAN can read the page, frames, status, the display block and the
+rendered framebuffer, and can `POST /api/touch` and `POST /api/key`. The
+`X-Token` (`OTA_TOKEN`) is required only for `POST /api/ota`,
+`POST /api/head/fb`, `GET /api/touch/pending` and `POST /api/input`, and
+plain HTTP carries it in the clear. A queued tap or key reaches the radio
+only while MAIN holds a remote-control grant, set over the debug cable
+(`tools/link0.py remote-auth`, default 30 minutes). That grant, not the
+LAN, is the authority for input. link2 never accepts input.
 
 ## Build from the repository root
 
@@ -79,29 +95,29 @@ Use ESP-IDF 6.1.1 and RX GCC 15.2.0. Pick a new output directory per review.
 bootloader enables app rollback.
 
 ```sh
-out="$PWD/work/sci4-review"
-mkdir -p "$out"
-cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-  hardware/xiao-kiss/test.c -o "$out/test" && "$out/test"
-make -C target/modules BUILD="$out/rx" "$out/rx/kissrx.bin"
+out="$PWD/work/xiao-review"; mkdir -p "$out"
+make -C hardware/xiao-kiss host-check        # framing, link0-4 models, messaging, remote input
 (
   . "$HOME/esp/esp-idf/export.sh"
   cd hardware/xiao-kiss
-  IDF_TARGET=esp32c5 idf.py -B "$out/kiss" -D SDKCONFIG="$out/kiss/sdkconfig" build
+  IDF_TARGET=esp32c5 idf.py -B "$out/build" -D SDKCONFIG="$out/sdkconfig" build
 )
 ```
 
-## First live checks
+The matching MAIN module (link4 rx6) is built with `make -C target/modules`
+([SETUP-v0.1](../../docs/SETUP-v0.1.md#3-build-rx6)).
 
-1. Keep AUTO off. Verify the XIAO advertises ID5100RX, the expected
-   characteristics and a notification descriptor. In a BLE-capable
-   APRSdroid build select Bluetooth LE, KISS and an empty init string.
-   Keep beaconing, iGate and frequency control off.
-2. Confirm the USB log reports subscription. Verify a synthetic escaped
-   packet across multiple notifications using a bench fixture before RF.
-3. With MAIN 1.82 or 1.83 disarmed, verify the debug port is free, the module
-   slot empty and SCI4 stopped. Load link1 using the linked instructions. Confirm the receiver runs and compare a new station's
-   callsign and payload in APRSdroid with the radio's received record.
-4. Check disconnect and resubscription, slow-client drops, and range with
-   the cover installed. Check that phone writes never reach MAIN.
-   Restart MAIN to remove the RAM module and verify idle state.
+## XIAO-specific checks
+
+The system acceptance list is in [SETUP-v0.1](../../docs/SETUP-v0.1.md#7-verify).
+These checks cover the XIAO alone:
+
+1. Keep AUTO off. The XIAO advertises ID5100RX with the expected
+   characteristics and a notification descriptor, and the USB log reports
+   subscription.
+2. A received station appears in APRSdroid with the same callsign and
+   payload as the radio's record.
+3. Disconnect and resubscribe; check slow-client drops and range with the
+   cover installed. With `PHONE_MSG_TX 0`, phone writes never reach MAIN.
+4. OTA: the new slot reports valid. A deliberately broken Wi-Fi config
+   rolls back at the next reset.
