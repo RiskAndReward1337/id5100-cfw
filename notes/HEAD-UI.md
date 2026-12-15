@@ -124,6 +124,18 @@ Hook review (before the first flash):
 - MAIN draw lists end before `+0x43E` (peak 205 of 248 op bytes); a draw
   list must never reach the marker.
 
+**Bench, 2026-12-15 (head 1.29, MAIN 1.88, `fbtest`):** works. The owner
+saw the moving test frame, and the normal screen came back when the module
+cleared the marker. 260 one-page frames (16 images) went out in
+33,988 service passes, about a minute: about 4 pages/s (~1.4 KB/s) of a
+link that carries ~24. The service ran at about 560 passes/s, not the
+assumed 1,130. The owner saw it as slow and jittery: each page triggers
+its own redraw, so frames roll in page by page.
+
+Next: redraw only when a frame's last page lands (head); count why the
+sender waits (busy link, stock pending, dirty block); send only changed
+pages; then a faster link.
+
 Open: MAIN side (a sender for offsets ≥ `0x1000` through `FFF8FAE3`
 while SCI1 is idle, and the `"FB"` marker), the hardware test, and
 throughput: at 76,800 baud a full frame is about 0.67 s before escapes
