@@ -364,10 +364,14 @@ byte per pass. RAM only; load it over the debug cable like link3. Host test
 **Transport.** TXI4 (vector 232) activates the DTC, normal mode, byte, source
 incrementing from the transmit buffer into TDR4. The record is `volatile`
 (the DTC writes SAR/CRA back); the kick stores it with CRA last and reads it
-back, then routes TXI4 by the ICU rule (IEN0 off, IR 0, ISELR232 = DTC, IEN0
-on), then, with interrupts masked, writes the first byte and sets TIE. TXI
-fires only on TDRE's rising edge with TIE already set; live snapshots showed
-an interrupt between the two losing that edge about once in 40 frames. Each frame ends with TIE, IEN0,
+back, then routes TXI4 by the ICU rule (IEN0 off, IR 0, ISELR232 = DTC).
+With interrupts masked it then sets TIE, reads SCR back, clears IR again,
+sets IEN0 and writes the first byte last (rx5). TXI fires only on TDRE's
+rising edge with TIE already set: writing TDR before TIE lost that edge
+live, about once in 20-40 frames, even with interrupts masked (rx4). Setting
+TIE while TDRE is already 1 raised no TXI in any snapshot; the second IR
+clear discards one if it ever does. That TIE-first order removes the race is
+a hypothesis until rx5 runs live. Each frame ends with TIE, IEN0,
 ISELR and IR cleared in that order. With DISEL 0 and IPR 0 the completion
 request never reaches the CPU.
 
@@ -410,15 +414,25 @@ snapshot, decoding `fast` by the image's layout (size and `_stall` symbol) and
 refusing layouts it does not know. The idle checks accept ISELR232/IER1D only
 while link4's own vector table is live.
 
+`remote-auth`, `remote-revoke`, the held-press release and P05 release
+write at addresses taken from `--image`, so they first require the installed
+module to be that exact build: module pointer, header and every allocated
+read-only ELF section (code, rodata, DTC vector) read back and compared,
+~4 KB and ~10 s at the loader's 32-byte reads. The header and 32-byte tick
+signature are identical across link4 rx3, rx4 and rx5, so they cannot
+identify a build. A mismatch refuses with zero writes; `unload` still
+disables the module but skips the press check.
+
 Host model (`test_fast.c`): the DTC moves at most 17 bytes per pass, keeps
 TEND clear while moving, and can lose an activation, start late, stop
 mid-frame or stop with one byte left; the test checks the exact wire bytes,
 that the CPU never writes TDR while the DTC owns a frame, and that nothing
 moves after an abort.
 
-Live so far (STATUS): two loads stepped up, sent 10 and 254 DTC frames, and
-stalled on the lost TXI edge above; fallback recovered every time.
-Unverified: the masked kick, sustained DTC on TXI4,
+Live so far (STATUS): three loads stepped up, sent 10, 254 and 38 DTC
+frames, and stalled on the lost TXI edge above (the third with the masked
+TDR-then-TIE kick); fallback recovered every time.
+Unverified: the TIE-first kick (rx5), sustained DTC on TXI4,
 the open-drain XIAO → MAIN direction at 153,600, tap-to-paint time and
 dropped frames under APRS traffic.
 

@@ -69,6 +69,47 @@ def open_port(dev: str) -> dbg.Port:
     return p
 
 
+def constant_ranges(elf: Path) -> list[tuple[int, int]]:
+    """Address ranges of the ELF's allocated, read-only sections (module header,
+    code, rodata, DTC vector): what an installed copy must match byte for byte.
+    Writable .data/.bss change at run time and are skipped."""
+    import struct
+    try:
+        b = elf.read_bytes()
+    except OSError:
+        return []
+    if b[:4] != b"\x7fELF" or b[4] != 1:
+        return []
+    e = ">" if b[5] == 2 else "<"
+    shoff, = struct.unpack_from(e + "I", b, 0x20)
+    shentsize, shnum = struct.unpack_from(e + "HH", b, 0x2E)
+    out = []
+    for i in range(shnum):
+        _, kind, flags, addr, _, size = struct.unpack_from(e + "IIIIII", b, shoff + i * shentsize)
+        if kind == 1 and flags & 2 and not flags & 1 and size:   # PROGBITS, ALLOC, not WRITE
+            out.append((addr, addr + size))
+    return sorted(out)
+
+
+def installed_is(p: dbg.Port, image: Path | None) -> bool:
+    """The module at BASE is exactly this image: header and every read-only
+    section read back from MAIN. The 32-byte tick signature alone cannot tell
+    builds apart (link4 rx3, rx4 and rx5 share it)."""
+    if image is None or not image.is_file():
+        return False
+    data = image.read_bytes()
+    ranges = constant_ranges(image.with_suffix(".elf"))
+    _, tick = dbg.check_module(data, BASE, p.layout)
+    if not ranges or ranges[0] != (BASE, BASE + 16) or \
+            not any(lo <= tick < hi for lo, hi in ranges):
+        return False
+    if any(lo < BASE or hi > BASE + len(data) for lo, hi in ranges):
+        return False
+    if dbg.peek(p, dbg.MOD_PTR, 4) != BASE.to_bytes(4, "big"):
+        return False
+    return all(dbg.peek(p, lo, hi - lo) == data[lo - BASE:hi - BASE] for lo, hi in ranges)
+
+
 def matches_link1(p: dbg.Port, image: Path | None) -> bool:
     """Only release P05 for the duplex image we can identify on the device."""
     if image is None or not image.is_file():
@@ -76,13 +117,10 @@ def matches_link1(p: dbg.Port, image: Path | None) -> bool:
     elf = image.with_suffix(".elf")
     if not symbol(elf, "_peer"):
         return False
-    data = image.read_bytes()
-    _, tick = dbg.check_module(data, BASE, p.layout)
-    if not tick or tick != symbol(elf, "_tick") or tick + 32 > BASE + len(data):
+    _, tick = dbg.check_module(image.read_bytes(), BASE, p.layout)
+    if not tick or tick != symbol(elf, "_tick"):
         return False
-    return (dbg.peek(p, dbg.MOD_PTR, 4) == BASE.to_bytes(4, "big")
-            and dbg.peek(p, BASE, 16) == data[:16]
-            and dbg.peek(p, tick, 32) == data[tick - BASE:tick - BASE + 32])
+    return installed_is(p, image)
 
 
 def idle_checks(p: dbg.Port, want_ptr: bool | None = None, image: Path | None = None) -> None:
@@ -136,6 +174,9 @@ def release_remote_press(p: dbg.Port, image: Path | None) -> None:
     press it still holds, only if the event bytes are still the ones it wrote."""
     rin = symbol(image.with_suffix(".elf"), "_rin") if image else None
     if not rin or dbg.peek(p, dbg.MOD_PTR, 4) != BASE.to_bytes(4, "big"):
+        return
+    if not installed_is(p, image):
+        print("installed module differs from --image: held remote press not checked")
         return
     state = dbg.peek(p, rin + RIN_ON, 4)
     if state[1] and dbg.peek(p, HEAD_EVT, 2) == state[2:4]:
@@ -346,6 +387,8 @@ def remote_command(p: dbg.Port, image: Path, on: bool) -> None:
     end = BASE + image.stat().st_size
     if not grant or not rin or not (BASE + 16 <= grant < end and BASE + 16 <= rin < end):
         raise SystemExit("this image has no remote input (load link3)")
+    if not installed_is(p, image):
+        raise SystemExit("installed module differs from --image; pass the image that is loaded")
     if on:
         dbg.write_pool(p, grant, REMOTE_PASSES.to_bytes(4, "big"))
         time.sleep(0.3)

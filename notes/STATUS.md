@@ -33,10 +33,14 @@ identical: SAR at byte 1 (no DTC transfer), TIE/IEN0/ISELR232 set, IR232 0,
 SSR `84`, so routing was correct and no TXI was raised. That refutes the
 routing hypothesis: TIE was set after the TDR write, and a stock interrupt
 between them let byte 0 reach the shift register first, so the TDRE edge came
-before TIE. Fallback and recovery worked every time. The next candidate masks
-interrupts around the TDR write and TIE
-([link4](LINK.md#link4-ram--dtc-transmit-at-153600)); host coverage only, not
-loaded.
+before TIE. Fallback and recovery worked every time. rx4 (`8f66fa8`) masked
+interrupts around the TDR write and TIE; it sent 38 DTC frames and stalled
+with the same snapshot, so the SCR access can still land after TDRE rises.
+rx5 (`03189e7`, sha256 `06663369…`) sets TIE before the TDR write; host
+coverage only, not loaded, and the fix is a hypothesis until it runs live
+([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). The loader now refuses
+remote-auth/revoke unless the installed module matches `--image` byte for
+byte in its read-only sections.
 
 **MAIN 1.85-E00 installed, 2026-12-14.** Owner ran the MAIN-only update
 from 1.84 in window 6. All 3,637 frames and closing checksum acknowledged.
