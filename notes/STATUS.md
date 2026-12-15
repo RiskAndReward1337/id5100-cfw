@@ -8,12 +8,11 @@ specific notes retain historical receipts and must not override this page.
 
 | Item | State | Evidence |
 |---|---|---|
-| MAIN | **1.86-E00**, companion profile, rx6 at boot; disarmed, TX/RX fault 0, readback matched | 2026-12-15 below |
-| Head | 1.27-000, unchanged | |
-| Link at boot | **link4 rx6** (`b5b40bf7…`) loads itself at `1D000`: quiet, no grant; a 5-minute grant stepped up to 153,600 with no RAM load | 2026-12-15 below |
-| XIAO | `bce8a78` on ota_0, valid (clean build; page head in a bezel, keys in radio order MENU HOME DR QUICK) | OTA 2026-12-15 |
+| MAIN | **1.87-E00** (`07ae41a4…`), companion profile with MENU > Modchip, rx7 at boot; disarmed, TX/RX fault 0, sampled readback matched | 2026-12-15 below |
+| Head | **1.28-000** (menu slots), `update_head.py` by remote entry; identity read back 1.28-000 | 2026-12-15 below |
+| Link at boot | **link4 rx7** (`22bd19f5…`) loads itself at `1D000`: quiet, no grant; companion block `LCB1` at `1E7C0` counting, XIAO heard | 2026-12-15 below |
+| XIAO | `504646b` on ota_1, valid (answers the rx7 info request; page points at MENU > Modchip) | OTA 2026-12-15 |
 | Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |
-| Candidate | **MAIN 1.87-E00 + head 1.28-000 + link4 rx7** (MENU > Modchip), built from `b991e66`; audit passed; **not installed, awaiting owner review** | `work/plan187/candidate/work/release/` |
 | Standalone | Build profile without `--link-msg`; not the installed image | [SETUP-v0.1](../docs/SETUP-v0.1.md#the-three-paths) |
 
 Open, by path ([setup open checks](../docs/SETUP-v0.1.md#open-checks)):
@@ -30,6 +29,23 @@ reports extensive APRSdroid receive testing without RF transmission, with
 no receipts recorded here.
 
 ## Evidence log (newest first)
+
+### 2026-12-15: MAIN 1.87 + head 1.28 + XIAO 504646b (MENU > Modchip)
+
+Built from `b991e66` (`work/plan187/candidate/work/release/`; audit passed;
+install-select: MAIN and CONTROLLER radio-older). rx6 unloaded, then
+`update_main.py write` of the MAIN-only `platform-integrated-1.87.exe`
+(the combined file is refused there by design: its head differs) by remote
+entry: 3,652 frames, closing sum acknowledged, 0 protected blocks. Boot:
+1.87-E00, disarmed, faults 0, sampled readback 97,024 bytes matched, rx7 at
+`1D000`. rx7 unloaded; `update_head.py --write` of the combined file failed
+twice with "no reply" before entry (a dropped debug ack, nothing sent to
+the listener; staging the entry utility alone then showed 0 lost acks), then
+succeeded: 128 comparisons, 4,129 writes, identity 1.87/1.01/1.28/1.14.
+After reboot: disarmed, faults 0, rx7 at boot, companion block `LCB1`
+counting. XIAO OTA `bce8a78` → `504646b`, valid. Not yet checked on
+hardware: the Modchip page itself, older-head hiding (n/a now), the
+QUICK `update_probe` drill (screen-36 handler word changed).
 
 **MAIN 1.86-E00 installed, 2026-12-15.** Owner ran
 `work/plan186/install-186.sh` from 1.85 by remote entry. `check-entry`
