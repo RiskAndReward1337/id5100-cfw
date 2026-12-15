@@ -23,7 +23,7 @@ Setup and scope: [SETUP-v0.1](../docs/SETUP-v0.1.md). Receipts: [STATUS](STATUS.
    (seen after install and after one owner reboot).
 2. [x] `--link-autoload` embeds link4 rx6 (`4f44deb`); 1.86-E00 candidate
    built, audited and dry-run ([STATUS](STATUS.md)).
-3. [ ] Install 1.86 by QUICK; readback; boot with the XIAO absent, late
+3. [ ] Install 1.86 by remote entry; readback; boot with the XIAO absent, late
    and rebooting; unload then update; QUICK `update_probe` drill; APRS
    regression pass (any TX only with owner authorization, dummy load).
 4. [x] link4 rx6 RAM: 153,600 DTC transmit, mirror through the PC renderer,
@@ -32,8 +32,9 @@ Setup and scope: [SETUP-v0.1](../docs/SETUP-v0.1.md). Receipts: [STATUS](STATUS.
 5. [ ] Received APRS at 153,600: drop counts under real traffic.
 6. [ ] Tap latency (~260 ms to a screen change): find where the time goes
    after MAIN applies the press before changing poll or reply timing.
-7. [ ] Qualify remote update entry from 1.85/1.86 (non-writing
-   `check-entry` first) so later updates need not use QUICK.
+7. [x] Remote update entry gated on the installed platform hash instead
+   of a version list (`update_main.py`); live 1.85 platform matches.
+   [ ] First `check-entry` round trip on 1.85 (part of the 1.86 install).
 8. [ ] Unverified inputs: HOME off Home, QUICK outside `1D`, long press, dials.
 9. [ ] With separate owner authorization: dummy-load decode and an
    APRSdroid ACK round trip for phone messaging.

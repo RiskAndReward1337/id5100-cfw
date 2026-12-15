@@ -1,5 +1,6 @@
 """Native MAIN transfer checks without a radio or vendor firmware."""
 import contextlib
+import hashlib
 import io
 from pathlib import Path
 import sys
@@ -181,16 +182,66 @@ class RemoteEntryTests(unittest.TestCase):
             upload.assert_called_once_with(port, bytes(276), update.ENTRY_AT)
             self.assertEqual(port.layout, {"read": 32, "write": 32})
 
+    PLATFORM = bytes(range(256)) * 9 + bytes(range(200))   # stands in for the installed 2,504 B
+
+    def entry_port(self):
+        port = Mock(layout={"read": 120, "write": 56})
+        port.request.side_effect = ["pNI7O4", None]
+        return port
+
+    def qualified(self):
+        return patch.object(update, "QUALIFIED_PLATFORMS",
+                            {hashlib.sha256(self.PLATFORM).hexdigest()})
+
     def test_184_refuses_legacy_utility_before_upload(self):
-        port = Mock()
-        port.request.return_value = "pNI7O4"
         utility = Mock()
         utility.read_bytes.return_value = bytes(276)
-        with patch.object(update.dbg, "peek", side_effect=[b"1.84-E00", bytes(4)]), \
+        port = self.entry_port()
+        with self.qualified(), \
+             patch.object(update.dbg, "peek", side_effect=[b"1.84-E00", bytes(4), self.PLATFORM]), \
              patch.object(update.dbg, "upload") as upload:
             with self.assertRaisesRegex(ValueError, "message-aware"):
                 update.enter_listener(port, utility)
             upload.assert_not_called()
+
+    def test_later_versions_enter_on_a_qualified_platform(self):
+        """1.85, 1.86 and later need no version list: the installed platform is checked."""
+        for installed, candidate in ((b"1.85-E00", b"1.86-E00"), (b"1.86-E00", b"1.87-E00")):
+            with self.subTest(installed=installed):
+                utility = Mock()
+                utility.read_bytes.return_value = bytes(276)
+                identity = installed + b"1.01-E001.27-0001.14-000"
+                port = self.entry_port()
+                with self.qualified(), \
+                     patch.object(update.dbg, "peek", side_effect=[installed, bytes(4), self.PLATFORM]), \
+                     patch.object(update.dbg, "upload") as upload, \
+                     patch.object(update.update_probe, "configure_port"), \
+                     patch.object(update.update_probe, "probe", return_value=identity), \
+                     patch.object(update, "MESSAGE_AWARE_ENTRY", hashlib.sha256(bytes(276)).hexdigest()):
+                    self.assertEqual(update.enter_listener(port, utility, candidate,
+                                                           controller_version=b"1.27-000"), identity)
+                    upload.assert_called_once_with(port, bytes(276), update.ENTRY_AT)
+                    self.assertEqual(port.layout["read"], 32)
+
+    def test_unknown_platform_refuses_before_upload(self):
+        utility = Mock()
+        utility.read_bytes.return_value = bytes(276)
+        port = self.entry_port()
+        with self.qualified(), \
+             patch.object(update.dbg, "peek", side_effect=[b"1.86-E00", bytes(4), b"\xff" * 2504]), \
+             patch.object(update.dbg, "upload") as upload:
+            with self.assertRaisesRegex(ValueError, "use QUICK"):
+                update.enter_listener(port, utility, b"1.87-E00")
+            upload.assert_not_called()
+
+    def test_platform_check_waits_for_unload(self):
+        port = self.entry_port()
+        with patch.object(update.dbg, "peek", side_effect=[b"1.86-E00", b"\0\x01\xd0\0"]) as peek, \
+             patch.object(update.dbg, "upload") as upload:
+            with self.assertRaisesRegex(ValueError, "active RAM module"):
+                update.enter_listener(port, Mock(), b"1.87-E00")
+            upload.assert_not_called()
+            self.assertEqual(peek.call_count, 2)
 
     def test_183_remote_entry_uses_short_frames(self):
         port = Mock(layout={"read": 120, "write": 56})

@@ -198,6 +198,12 @@ and issues the watchdog reset. The host keeps the port, switches to 38400 and
 verifies the expected identity. `update_main.py check-entry` does the round
 trip without writing.
 
+**Gate.** Up to 1.83 the tool allowed remote entry by version string. From
+1.84 on it reads the installed platform (`0xFFFFB000`, 2,504 B) and requires
+a hash in `QUALIFIED_PLATFORMS`, each with a live entry receipt, plus the
+message-aware utility (`c82cb943…`). A new platform needs QUICK until its own
+`check-entry` passes and its hash is added.
+
 ## Unknowns
 
 - What a real radio sends after finish (the host never reads it).

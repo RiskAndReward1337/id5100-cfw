@@ -18,7 +18,7 @@ specific notes retain historical receipts and must not override this page.
 | Next MAIN | **1.86-E00 candidate: rx6 at boot**, built and audited, not installed | 2026-12-15 below |
 
 Open, by path ([setup open checks](../docs/SETUP-v0.1.md#open-checks)):
-1.86: install by physical QUICK (remote entry from 1.85 is unqualified), then
+1.86: install by remote entry (`check-entry` round trip on 1.85 first), then
 boot with the XIAO absent, late and rebooting, unload then update, the QUICK
 `update_probe` drill (early boot changed) and an APRS regression pass.
 link4 rx6: RAM-only, debug-cable grant, PC renderer, APRS drops at 153,600
@@ -45,8 +45,10 @@ plus native dial, UI revision 4, stock scheduler site, payload 86,296 B
 (`b5b40bf7…`) with grant, input state and mode zero and the TXI4 vector on
 `txrec`. `install-select` and the offline dry run against 1.85-E00 /
 1.01-E00 / 1.27-000 / 1.14-000 select MAIN only, 0 protected blocks, 3,643
-bulk blocks. Install script: `work/plan186/install-186.sh` (QUICK entry,
-owner clicks). Not done: install, readback, boot and recovery checks, APRS
+bulk blocks. Install script: `work/plan186/install-186.sh` (remote entry:
+unload, `check-entry`, unload, write, status, readback). Remote entry is now
+gated on the installed platform hash, not a version list; a read-only read
+of the live 1.85 platform matched the qualified `495edbdf…`. Not done: install, readback, boot and recovery checks, APRS
 regression.
 
 **link4 rx6 live, 2026-12-15.** rx5 was reloaded after the power cycle

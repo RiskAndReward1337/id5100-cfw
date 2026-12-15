@@ -25,6 +25,24 @@ BOOT = 0xFC000
 VARIANT = 0x1E
 ENTRY_AT = 0x1E400
 ENTRY_SIZE = 0x400
+# Remote entry is gated on the code that serves it, not on a version list.
+# The platform at 0xFFFFB000 handles the debug link and the reset into the
+# stock update listener; the RAM utility re-checks magics, layout revisions
+# and idle state on the radio and refuses (code 1/2) on anything else.
+PLATFORM_AT, PLATFORM_SIZE = 0xFFFFB000, 2504
+QUALIFIED_PLATFORMS = {
+    # 1.84-E00 (also 1.85-E00, 1.86-E00): check-entry and a remote write
+    # (1.84 -> 1.85) passed live on 2026-12-14 with update-entry-184.bin.
+    "495edbdf4ffa32f2ba9d4dd858ae5fdc6a207b7d74e8725ad21890e4b77ad846",
+}
+MESSAGE_AWARE_ENTRY = "c82cb943eb3f77d1b8f78a83cda879d7a124c2079d3a08968a5e78bf5f68cc31"
+LEGACY_TRIGGERS = (b"1.54-E00", b"1.55-E00", b"1.56-E00", b"1.57-E00", b"1.58-E00",
+                   b"1.59-E00", b"1.60-E00",
+                   b"1.61-E00", b"1.62-E00", b"1.63-E00", b"1.64-E00", b"1.65-E00", b"1.66-E00", b"1.67-E00", b"1.68-E00",
+                   b"1.71-E00", b"1.73-E00", b"1.80-E00", b"1.82-E00",
+                   # 1.83: platform and update utility byte-identical to 1.82
+                   # (notes/STATUS.md). Run the non-writing check-entry first.
+                   b"1.83-E00")
 
 
 def prepare(candidate: Path, stock: Path, expected_sha256: str | None = None, *, from_head=None):
@@ -210,26 +228,25 @@ def enter_listener(port, utility, candidate_main=None, *, controller_version=Non
         raise ValueError("remote entry requires the integrated debug platform")
     port.learn_version(reply)
     trigger = dbg.peek(port, FLASH + 0x480, 8)
-    if trigger not in (b"1.54-E00", b"1.55-E00", b"1.56-E00", b"1.57-E00", b"1.58-E00",
-                       b"1.59-E00", b"1.60-E00",
-                       b"1.61-E00", b"1.62-E00", b"1.63-E00", b"1.64-E00", b"1.65-E00", b"1.66-E00", b"1.67-E00", b"1.68-E00",
-                       b"1.71-E00", b"1.73-E00", b"1.80-E00", b"1.82-E00",
-                       # 1.83: platform and update utility byte-identical to 1.82
-                       # (notes/STATUS.md). Run the non-writing check-entry first.
-                       b"1.83-E00", b"1.84-E00"):
-        raise ValueError(f"remote entry is unqualified for {trigger!r}")
     if trigger == candidate_main:
         raise ValueError("candidate and installed MAIN triggers match")
     if dbg.peek(port, dbg.MOD_PTR, 4) != bytes(4):
         raise ValueError("unload the active RAM module before remote update")
     binary = utility.read_bytes()
-    # The pre-1.84 utility does not check the phone message pending flag.
-    if trigger == b"1.84-E00" and hashlib.sha256(binary).hexdigest() != (
-            "c82cb943eb3f77d1b8f78a83cda879d7a124c2079d3a08968a5e78bf5f68cc31"):
-        raise ValueError("1.84 requires the message-aware update-entry-184.bin")
+    legacy = trigger in LEGACY_TRIGGERS
+    if not legacy:
+        # 1.84 onward: the installed platform must be one proven live, and only
+        # the message-aware utility (it also refuses a pending phone message).
+        port.layout = dict(port.layout, read=32, write=32)
+        platform = hashlib.sha256(dbg.peek(port, PLATFORM_AT, PLATFORM_SIZE)).hexdigest()
+        if platform not in QUALIFIED_PLATFORMS:
+            raise ValueError(f"remote entry is unqualified for {trigger!r}: installed platform "
+                             f"{platform[:16]}... has no live entry receipt; use QUICK")
+        if hashlib.sha256(binary).hexdigest() != MESSAGE_AWARE_ENTRY:
+            raise ValueError("this platform requires the message-aware update-entry-184.bin")
     if not binary or len(binary) > ENTRY_SIZE or len(binary) % 4:
         raise ValueError("invalid update-entry utility size")
-    if trigger in (b"1.73-E00", b"1.80-E00", b"1.82-E00", b"1.83-E00", b"1.84-E00"):
+    if not legacy or trigger in (b"1.73-E00", b"1.80-E00", b"1.82-E00", b"1.83-E00"):
         # Use short RAM frames at 9600 baud. Always verify the entire
         # utility before requesting the one-shot reset.
         port.layout = dict(port.layout, read=32, write=32)

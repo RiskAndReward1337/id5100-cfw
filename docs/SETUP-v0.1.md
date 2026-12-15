@@ -232,9 +232,11 @@ python3 tools/link0.py unload --image "$img"
 `unload` clears the module pointer, releases any held press, then stops
 the DTC and SCI4. `tools/update_main.py` refuses remote update entry while
 a module is active; the update-entry utility uses `1E400`, inside rx6's
-transmit buffer. Remote entry is qualified only up to 1.84, so from 1.85 or
-1.86 enter QUICK physically. After the update, the new image's boot path
-decides what runs.
+transmit buffer. From 1.84 onward, remote entry is gated on the installed
+platform: `update_main.py` reads it back and accepts only a platform with a
+live entry receipt (today `495edbdf…`, shared by 1.84, 1.85 and 1.86), plus
+the message-aware `update-entry-184.bin`. Otherwise it says to use QUICK.
+After the update, the new image's boot path decides what runs.
 
 ## APRSdroid
 
@@ -293,7 +295,8 @@ Receipts: [STATUS](../notes/STATUS.md) and [LINK](../notes/LINK.md#link4-ram--dt
   simultaneous power-up, no-peer and late-XIAO behavior are only partly
   observed ([LINK](../notes/LINK.md#boot-loaded-link-link2-in-185-link4-from-4f44deb)).
   For rx6 at boot, none of it is observed yet.
-- **Remote update entry** from 1.85 and 1.86 is unqualified; use QUICK.
+- **Remote update entry** from 1.85: the platform gate passes the live 1.85
+  read; the first `check-entry` round trip on 1.85 is part of the 1.86 install.
 - **Phone messaging TX:** one on-air send on 1.84 with local
   authorization. Independent decode and an ACK round trip remain open.
   Keep `PHONE_MSG_TX 0` unless you are testing it with authorization.

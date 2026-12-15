@@ -71,8 +71,10 @@ python3 tools/update_main.py readback "$candidate"        # --full for all 1 MiB
 If the head is not stock, pass `--from-head <installed CONTROLLER version>`.
 For a no-write remote round trip from 1.73 with the 1.27 head, use
 `python3 tools/update_main.py check-entry target/modules/build/update-entry.bin --from-head 1.27-000`.
-This checks the remote entry path. The physical QUICK drill below also
-tests the power-on key path.
+This checks the remote entry path. From 1.84 on, entry also requires an
+installed platform with a live receipt and `update-entry-184.bin`
+([gate](../notes/UPDATER.md#entering-update-mode-without-quick)). The
+physical QUICK drill below also tests the power-on key path.
 The transfer takes several minutes. If it is interrupted, the radio falls back
 to the resident boot server; recover as described under stock restore below.
 
