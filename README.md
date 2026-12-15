@@ -26,7 +26,7 @@ without running it. No Icom firmware or updater is included.
 | Path | Survives power cycle | What you get |
 |---|---|---|
 | **link4 rx6** (at boot on 1.86, the bench radio; or in RAM on 1.85) | 1.86: yes. In RAM: no, reload over the debug cable | Adds a browser mirror, taps and keys to the link2 features. The radio link steps up to 153,600 baud during remote control. |
-| **link2 at boot** (installed 1.85) | Yes | Received APRS to APRSdroid (BLE KISS) and a Wi-Fi map and heard list at 9600. Opt-in phone messaging. No mirror, no remote input. |
+| **link2 at boot** (1.85) | Yes | Received APRS to APRSdroid (BLE KISS) and a Wi-Fi map and heard list at 9600. Opt-in phone messaging. No mirror, no remote input. |
 | **Standalone** | Yes | The radio's own APRS. No XIAO, SCI4 untouched. |
 
 XIAO power is the alpha limit: with the XIAO powered, radio state survived

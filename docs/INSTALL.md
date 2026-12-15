@@ -57,9 +57,13 @@ python3 tools/update_main.py write "$candidate" --expect-sha256 "$expected"
 ```
 
 **Upgrading a radio already running this firmware:** leave it at Home,
-disarmed, with no RAM module loaded (`dbg.py unload`). The staged RAM entry
-utility (`target/modules/build/update-entry.bin`) switches to the stock update
-listener without physical QUICK:
+disarmed, with no RAM module loaded. A companion build (`--link-autoload`)
+starts a link module at boot: remove it with
+`python3 tools/link0.py unload --image <that build's autoload/link4.bin>`,
+which also stops the DTC and SCI4 (`dbg.py unload` only for other modules).
+The staged RAM entry utility (`target/modules/build/update-entry.bin`; from
+1.84 on it must be the message-aware build, SHA-256 `c82cb943…`) switches to
+the stock update listener without physical QUICK:
 
 ```sh
 python3 tools/update_main.py write "$candidate" --expect-sha256 "$expected" \
@@ -72,7 +76,7 @@ If the head is not stock, pass `--from-head <installed CONTROLLER version>`.
 For a no-write remote round trip from 1.73 with the 1.27 head, use
 `python3 tools/update_main.py check-entry target/modules/build/update-entry.bin --from-head 1.27-000`.
 This checks the remote entry path. From 1.84 on, entry also requires an
-installed platform with a live receipt and `update-entry-184.bin`
+installed platform with a live receipt and that message-aware utility
 ([gate](../notes/UPDATER.md#entering-update-mode-without-quick)). The
 physical QUICK drill below also tests the power-on key path.
 The transfer takes several minutes. If it is interrupted, the radio falls back

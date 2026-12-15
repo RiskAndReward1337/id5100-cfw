@@ -5,11 +5,10 @@ to the MAIN debug pads. It drives a 153,600-baud link with a live
 head-screen mirror and web touch and key control. A PC renderer draws the
 screen. Received APRS reaches APRSdroid over BLE KISS and the XIAO's Wi-Fi page.
 
-Today the bench radio runs MAIN 1.85, which starts link2 at boot, with rx6
-loaded into RAM on top over the debug cable. Since `4f44deb`,
-`--link-autoload` embeds rx6 itself. **MAIN 1.86-E00**, built that way and
-installed on the bench radio on 2026-12-15, starts rx6 at boot and needs no
-RAM reload. Its boot-variation, recovery and APRS checks are open.
+The bench radio runs **MAIN 1.86-E00** (installed 2026-12-15). Since
+`4f44deb`, `--link-autoload` embeds rx6, so 1.86 starts it at boot and needs
+no RAM reload. Its boot-variation, recovery and APRS checks are open. On
+1.85, which starts link2 at boot, rx6 is loaded into RAM over the debug cable.
 
 This is an alpha for people who already build and flash this firmware, not
 a general release ([release limits](../notes/STATUS.md#release-limits)).
@@ -21,7 +20,7 @@ Read the [power warning](#power-the-alpha-limit) before wiring one in.
 |---|---|---|---|---|
 | **link4 rx6 at boot** (1.86, bench radio) | Built with `--link-msg --link-autoload` from `4f44deb` on | Starts by itself, quiet, no grant | XIAO; RTS05 for each grant; PC renderer with your head image | Received APRS and opt-in phone messaging, plus a screen mirror and web touch/HOME/DR/MENU/QUICK at 153,600 while granted |
 | **link4 rx6 in RAM** (on 1.85) | 1.85 companion build, then rx6 loaded with `tools/link0.py` | Reverts to link2; reload rx6 | Same, plus RTS05 for every load | Same as above |
-| **link2 at boot** (installed 1.85) | Built with `--link-msg --link-autoload` before `4f44deb` | Starts by itself | XIAO | Received APRS to APRSdroid and the page at 9600. Phone messages after a local `M`. No mirror, no remote input. |
+| **link2 at boot** (1.85) | Built with `--link-msg --link-autoload` before `4f44deb` | Starts by itself | XIAO | Received APRS to APRSdroid and the page at 9600. Phone messages after a local `M`. No mirror, no remote input. |
 | **Standalone** | Built without `--link-msg` | n/a | Nothing | APRS on the radio. SCI4 untouched. Use it when no XIAO is wired. |
 
 Remote input is off at boot on every path. Only a debug-cable `remote-auth`

@@ -73,7 +73,7 @@ python3 tools/controller/build_aprs_head.py work/patcher/platform-integrated-1.5
   --head-trigger 1.25-000 --panel
 ```
 
-These triggers are an older example; the bench radio runs 1.85-E00. Add
+These triggers are an older example; the bench radio runs 1.86-E00. Add
 `--link-msg --link-autoload` for the companion profile, which embeds link4
 rx6 ([SETUP-v0.1](SETUP-v0.1.md)); omit them for standalone. For an installable candidate,
 use explicit eight-byte triggers that differ from the installed versions of
