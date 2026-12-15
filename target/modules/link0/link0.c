@@ -267,11 +267,18 @@ static void dtc_kick(unsigned n) { /* n >= 2, routing is off and TDRE is set */
     R(IER1D) &= (uint8_t)~1u;
     R(IR232) = 0;
     R(ISELR232) = 1;
-    R(IER1D) |= 1u;
     fast.idle = 0;
+    /* TIE first, TDR last: the TDRE edge from byte 0 then always finds TIE
+     * set. rx4 wrote TDR first and still lost the edge after 38 frames with
+     * interrupts masked (the SCR access landed after TDRE rose). Setting TIE
+     * while TDRE is 1 raised no TXI live; any request it did raise is cleared
+     * while IER is still 0, so the DTC can never send ahead of byte 0. */
     uint32_t psw = irq_lock();
+    SCR |= 0x80u;
+    (void)SCR;
+    R(IR232) = 0;
+    R(IER1D) |= 1u;
     TDR_WRITE(WIRE[0]);
-    SCR |= 0x80u; /* TIE before byte 0 leaves TDR: its TDRE edge starts the DTC */
     irq_unlock(psw);
     fast.kicks++;
 #ifdef MODULE_HOST_TEST

@@ -54,7 +54,10 @@ void host_tdr(uint8_t b) { /* a CPU write to TDR4: never while the DTC owns the 
 }
 #include "../../target/modules/link0/link0.c"
 static int cra_left(void) { return txrec.cra != 0; }
-static int host_kick_irq_ok(void) { return !fast.on || host_irq_off; }
+static int host_kick_irq_ok(void) {
+    /* fast: TIE, IR 0 and IEN0 before byte 0, masked */
+    return !fast.on || (host_irq_off && (registers[0x88262] & 0x80) && !registers[0x870e8] && (registers[0x8721d] & 1));
+}
 
 #define EVT (&registers[0x12046])
 #define DTCST_ registers[0x8740c]
