@@ -72,7 +72,7 @@ def main():
     ap.add_argument("--link-msg", action="store_true",
                     help="phone APRS messaging via the XIAO link (notes/LINK.md); off = standalone CFW")
     ap.add_argument("--link-autoload", action="store_true",
-                    help="embed link2 and start it after QUICK (requires --link-msg)")
+                    help="embed link4 and start it quiet after QUICK; remote input off until granted (requires --link-msg)")
     a = ap.parse_args()
     if a.link_autoload and not a.link_msg:
         ap.error("--link-autoload requires --link-msg")

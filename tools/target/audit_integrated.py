@@ -131,12 +131,20 @@ def main():
                   native_dial_hook=native_dial,
                   payload_bytes=len(payload), receiver_ram_bytes=svc["__rx_bss_end"]-0x1e800)
     if "_link_image" in svc:
-        module = (ROOT / "work/integrated-build/autoload/link2.bin").read_bytes()
+        built = ROOT / "work/integrated-build/autoload/link4.bin"
+        module = built.read_bytes()
         offset = svc["_link_image"] - base
-        assert 16 < len(module) <= 4096 and module[:12] == b"RMOD" + (1).to_bytes(4, "big") + bytes(4)
+        assert 16 < len(module) <= 0x1448 and module[:12] == b"RMOD" + (1).to_bytes(4, "big") + bytes(4)
         assert 0x1d010 <= int.from_bytes(module[12:16], "big") < 0x1d000 + len(module)
-        assert image[offset:offset + len(module)] == module, "embedded link2 differs from loader image"
-        report["link2_sha256"] = hashlib.sha256(module).hexdigest()
+        assert image[offset:offset + len(module)] == module, "embedded link4 differs from loader image"
+        nm = subprocess.check_output([str(OBJDUMP.with_name("rx-elf-nm")), str(built.with_suffix(".elf"))], text=True)
+        msym = {p[2]: int(p[0], 16) for line in nm.splitlines() if len(p := line.split()) == 3}
+        for name, size in (("_remote_grant", 4), ("_rin", 36), ("_link_mode", 1)):
+            at = msym[name] - 0x1d000
+            assert not any(module[at:at + size]), f"embedded {name} is not zero: remote input must start off"
+        assert int.from_bytes(module[0x3a0:0x3a4], "big") == msym["_txrec"], "TXI4 DTC vector"
+        report["link4_sha256"] = hashlib.sha256(module).hexdigest()
+        report["link4_bytes"] = len(module)
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 

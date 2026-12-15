@@ -1,4 +1,4 @@
-"""Package a freshly built link2 for the optional MAIN startup profile."""
+"""Package a freshly built link module (link4) for the MAIN startup profile."""
 from pathlib import Path
 import subprocess
 import sys
@@ -6,15 +6,26 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dbg
 
+BASE = 0x1D000
+LIMIT = 0x1E448   # link4's transmit buffer starts here (link4.ld, notes/LINK.md)
+
 
 def generate(image, symbols):
-    base = 0x1D000
-    page, tick = dbg.check_module(image, base, {"mod": (base, 0x1E000)})
+    """C include for link_start.h. Refuses anything that would not start quiet:
+    a nonzero mode byte, or remote input that is not off in the image itself."""
+    page, tick = dbg.check_module(image, BASE, {"mod": (BASE, LIMIT)})
     if page or tick != symbols["_tick"] or not tick or len(image) % 4 or image[:8] != b"RMOD\0\0\0\1":
         raise ValueError("expected a tick-only RMOD v1 matching the ELF")
-    mode = symbols["_link_mode"] - base
-    if not 16 <= mode < len(image) or image[mode] or "_remote_grant" in symbols:
-        raise ValueError("expected quiet link2 without remote input")
+    mode = symbols["_link_mode"] - BASE
+    if not 16 <= mode < len(image) or image[mode]:
+        raise ValueError("expected a quiet link module")
+    # Remote input must start off: no pending grant and no active state. The
+    # debug cable grants it later (tools/link0.py remote-auth).
+    for name, size in (("_remote_grant", 4), ("_rin", 36)):
+        if name in symbols:
+            at = symbols[name] - BASE
+            if not 16 <= at <= len(image) - size or any(image[at:at + size]):
+                raise ValueError(f"{name} is not zero in the image")
     lines = [f"#define LINK_PROBE_OFFSET {mode}u", "static const uint8_t link_image[] = {"]
     for i in range(0, len(image), 16):
         lines.append("    " + ",".join(f"0x{x:02x}" for x in image[i:i+16]) + ",")

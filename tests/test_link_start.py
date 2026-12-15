@@ -15,11 +15,21 @@ SYMS = {"_tick": TICK, "_link_mode": 0x1D020}
 class LinkStart(unittest.TestCase):
     def test_reject_mismatched_or_interactive_image(self):
         for changes in ({"_tick": TICK + 1}, {"_link_mode": 0x1D024},
-                        {"_link_mode": TICK}, {"_remote_grant": 0x1D020}):
+                        {"_link_mode": TICK}, {"_remote_grant": 0x1D01C},
+                        {"_remote_grant": 0x1D030}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 generate(IMAGE, SYMS | changes)
         with self.assertRaises(SystemExit):
-            generate(IMAGE + bytes(4096), SYMS)
+            generate(IMAGE + bytes(0x1448), SYMS)
+
+    def test_accepts_remote_input_that_starts_off(self):
+        """link4 carries remote input; the image must hold it off (zero)."""
+        image = IMAGE + bytes(64)
+        out = generate(image, SYMS | {"_remote_grant": 0x1D030, "_rin": 0x1D034})
+        self.assertIn("LINK_PROBE_OFFSET 32u", out)
+        armed = bytearray(image); armed[0x30] = 1
+        with self.assertRaises(ValueError):
+            generate(bytes(armed), SYMS | {"_remote_grant": 0x1D030})
 
     def test_reset_discards_stale_state_and_stays_inside_window(self):
         with tempfile.TemporaryDirectory() as d:
