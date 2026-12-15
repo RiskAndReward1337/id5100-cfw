@@ -440,16 +440,49 @@ length in passes (~1130/s), so it is approximate.
 chunks, 92 bytes). A changed chunk goes out whole; the background refresh
 repairs a sum collision.
 
+## Modchip menu (link4 rx7)
+
+MENU > Modchip (`notes/MENU-NATIVE.md` "Slots") is the front-panel switch
+for the XIAO. Its page lists:
+
+- **Remote control**: OK or QUICK grants 30 minutes, or revokes.
+- **Phone messages**: `M`/`m` through the service command byte; beacon_run
+  still checks TX ownership.
+- **Link**: No module, Quiet, 9600 or 153,600.
+- **XIAO**: the station IP, "No Wi-Fi", or when the XIAO was last heard.
+- **XIAO build**.
+
+rx7 is link4 built with `-DLINK_COMPANION`. Its companion block sits at
+`1E7C0` (64 bytes, `target/link_companion.h`, magic `LCB1`).
+
+- Each pass the module publishes passes, grant left, peer age, link state
+  and phone, and takes the resident's `request` word: grant passes
+  (≤ 240 min) or `FFFFFFFF` to revoke. It then zeroes the word.
+- A request left from before the module started is dropped.
+- While the page is open (`watch`), the module polls every ~0.5 s, which
+  is under SCI4's 1 s idle-off, so 153,600 holds.
+- Every ~30 s the module sends `LINK_T_INFO` request (kind 1, seq) in place
+  of a poll. The XIAO answers with kind 2, seq, IP and an 8-byte build.
+  rx7 accepts the answer on its HELLO path, and an older XIAO ignores the
+  request. The service shows the module's data only while `passes` is
+  still moving.
+
+The image is exactly full (5,192 bytes). Companion code and the constant
+section sit in `LOWTEXT` below the DTC vector. Host model: the rx7 section
+of `test_fast.c`.
+
 **RAM map while link4 is loaded** (link-time asserts in `link4.ld`, `link0.c`):
 
 | Range | Owner |
 |---|---|
 | `1D000–1D00F` | RMOD header |
-| `1D010–1D20B` | state, DTC record `txrec`, chunk sums (gap to `1D39F` unused) |
+| `1D010–1D237` | state, DTC record `txrec`, chunk sums |
+| `1D238–1D397` | rx7 `LOWTEXT`: companion code and constants (8 bytes spare) |
 | `1D3A0–1D3A3` | TXI4 DTC vector (DTCVBR = `1D000`; RXI4 at `1D39C` unused) |
-| `1D3A4–1E28F` | code; image ends `1E290`, limit `1E448` |
+| `1D3A4–1E447` | code; rx7 ends exactly at the `1E448` limit |
 | `1E448–1E6DF` | transmit buffer (DTC source) |
-| `1E700–1E7FF` | phone-message mailbox (resident ABI) |
+| `1E700–1E767` | phone-message mailbox (resident ABI) |
+| `1E7C0–1E7FF` | companion block (rx7, `link_companion.h`) |
 
 `tools/link0.py unload` clears the module pointer first, then stops the DTC
 (TXI4 routing, ISELR232, DTCST, DTC back in module stop) before SCI4. `status`

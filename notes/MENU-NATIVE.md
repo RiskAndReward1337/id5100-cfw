@@ -113,6 +113,32 @@ Built as MAIN 1.66 + head 1.27 (`work/releases/aprs-menu-1.66/`):
   editor's title on hardware. This changes a page-handler word: run the
   QUICK probe drill.
 
+## Slots: MENU > Modchip (MAIN 1.87 + head 1.28)
+
+Later entries need no head change per item. Head 1.28 points the four string
+pointers of three stock-blank label rows (101, 104, 148; flags `01 01 01 00`)
+into the head's published copy of the display block (`20001850`), at block
+`+0x3F0 + 24*k` (upper text) and `+12` (icon byte + mixed text);
+`target/ui/menu_slots.h` is the single source for both builders. MAIN writes
+the slot text there only while the top MENU builds, so other screens keep
+the tail for draw lists. The simulator draws MAIN's text in the cell, both
+with the row pointers patched by hand and with the packed 1.28 head
+(`work/plan187/candidate/work/release/menu-modchip-1.28.png`).
+
+- **Entry.** `--modchip-menu` appends `{1, 0x24}` (24 items) and gives free
+  screen 36 (record `FFFA50E8`: handler 0, class 1D) the platform `page_entry`
+  word, the same handler as Version, so `page_wrap` and our page hook draw it.
+  The service tells the pages apart by screen id (`13983`), not by cursor.
+  The audit checks the list, the count and the screen-36 word.
+- **Older heads.** Below 1.28 MAIN drops the item from the end of the
+  working list (count `BF26`, last `BF22`, cursor `BF1E`, top `BF20`) before
+  the stock builder runs, so no blank cell appears.
+- **Page.** Remote control and Phone messages (arrows choose; OK or QUICK
+  toggles; 30 minutes each), then link rate, XIAO address and XIAO build
+  (`notes/LINK.md` "Modchip menu"). BACK and MENU stay stock.
+- Open checks: hardware. This changes a page-handler word, so run the QUICK
+  probe drill.
+
 ## Candidate resources
 
 - ~~Menu id 105~~: retracted. That analysis used index positions as ids.

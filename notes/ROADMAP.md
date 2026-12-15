@@ -40,7 +40,12 @@ Setup and scope: [SETUP-v0.1](../docs/SETUP-v0.1.md). Receipts: [STATUS](STATUS.
 9. [ ] With separate owner authorization: dummy-load decode and an
    APRSdroid ACK round trip for phone messaging.
 
-Future work: an on-radio remote-control grant, the switched and isolated XIAO power
+10. [ ] MENU > Modchip (1.87 + head 1.28 + rx7, built, not installed):
+    on hardware, check the slot label and older-head hiding, grant/revoke
+    and messages from the page, IP/build shown, 153,600 held while the page
+    is open, and the QUICK `update_probe` drill (screen-36 handler word).
+
+Future work: the switched and isolated XIAO power
 carrier, and the resident link v1 with XIAO-driven pages
 ([LINK](LINK.md#resident-link-v1-proposal-not-built), a proposal).
 

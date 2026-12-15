@@ -24,7 +24,7 @@ Read the [power warning](#power-the-alpha-limit) before wiring one in.
 | **Standalone** | Built without `--link-msg` | n/a | Nothing | APRS on the radio. SCI4 untouched. Use it when no XIAO is wired. |
 
 Remote input is off at boot on every path. Only a debug-cable `remote-auth`
-turns it on; the embedder and the audit refuse an image that starts granted.
+(or MENU > Modchip on a 1.87 + head 1.28 build) turns it on; the embedder and the audit refuse an image that starts granted.
 
 **The renderer is required for the mirror and for touch.** The XIAO only
 relays MAIN's 0x444-byte display block. `tools/headsim/live.py` runs on a PC

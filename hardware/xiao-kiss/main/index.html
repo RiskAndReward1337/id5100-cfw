@@ -227,10 +227,10 @@ async function status(){
     document.getElementById("up").textContent=ago(Date.now()-s.uptime_ms);
     document.getElementById("ver").textContent=`${s.version} · ${s.partition}`;
     /* The radio reports its remote-control grant (stats bit1, link4 rx6+). Only a
-     * grant seen and then lost reads as expired: older modules never set it. */
+     * grant seen and then lost reads as ended: older modules never set it. */
     const g=!!s.remote?.granted;
     if(g&&!granted) remoteSays("remote control on · tap the screen to control the radio");
-    if(!g&&granted) remoteSays("remote control expired · renew with tools/link0.py remote-auth");
+    if(!g&&granted) remoteSays("remote control ended · turn it on at the radio: MENU › Modchip");
     granted=g;
   }catch(e){}
   setTimeout(status,granted?3000:10000);
@@ -262,7 +262,7 @@ async function pollFb(){
 }
 paintFb(new ArrayBuffer(5120));
 /* ---------- remote control: taps go to the radio (link3 must be authorized) ---------- */
-const RES=["applied","not authorized on the radio (tools/link0.py remote-auth)","busy, the real head is in use","refused"];
+const RES=["applied","remote control is off · turn it on at the radio: MENU › Modchip","busy, the real head is in use","refused"];
 let sentId=0;
 function remoteSays(t){document.getElementById("remoteState").textContent=t;}
 async function watchResult(id){

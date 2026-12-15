@@ -155,8 +155,10 @@ reserved u16 +54 is wait reason. State revisions must match all readers.
 - XIAO link on SCI4 (`LINK`, `docs/SETUP-v0.1.md`): standalone builds leave
   SCI4 alone; `--link-msg --link-autoload` copies link4 rx6 into `1D000` at
   boot (link2 before `4f44deb`, as in 1.85), quiet with remote input off.
-  link4 rx6: image `1D000..1E3CF`, `1E448..1E6DF` TX buffer, DTC
+  link4 rx6: image `1D000..1E3CF` (rx7 fills to `1E447`), `1E448..1E6DF` TX buffer, DTC
   vector at `1D3A0`) and overlaps the wired update-entry utility at `1E400`:
   unload before update. Remote input needs a debug-cable grant; the mirror
-  needs the PC renderer and a private head image.
+  needs the PC renderer and a private head image. `--modchip-menu` (1.87,
+  head 1.28) adds MENU > Modchip: grant/revoke and messages from the front
+  panel through the rx7 companion block at `1E7C0` (`LINK`, `MENU-NATIVE`).
 - Hardware pads/recovery: `HARDWARE`, `HEAD-UI` evidence notes.

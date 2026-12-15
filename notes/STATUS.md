@@ -13,6 +13,7 @@ specific notes retain historical receipts and must not override this page.
 | Link at boot | **link4 rx6** (`b5b40bf7…`) loads itself at `1D000`: quiet, no grant; a 5-minute grant stepped up to 153,600 with no RAM load | 2026-12-15 below |
 | XIAO | `bce8a78` on ota_0, valid (clean build; page head in a bezel, keys in radio order MENU HOME DR QUICK) | OTA 2026-12-15 |
 | Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |
+| Candidate | **MAIN 1.87-E00 + head 1.28-000 + link4 rx7** (MENU > Modchip), built from `b991e66`; audit passed; **not installed, awaiting owner review** | `work/plan187/candidate/work/release/` |
 | Standalone | Build profile without `--link-msg`; not the installed image | [SETUP-v0.1](../docs/SETUP-v0.1.md#the-three-paths) |
 
 Open, by path ([setup open checks](../docs/SETUP-v0.1.md#open-checks)):
