@@ -370,8 +370,8 @@ sets IEN0 and writes the first byte last (rx5). TXI fires only on TDRE's
 rising edge with TIE already set: writing TDR before TIE lost that edge
 live, about once in 20-40 frames, even with interrupts masked (rx4). Setting
 TIE while TDRE is already 1 raised no TXI in any snapshot; the second IR
-clear discards one if it ever does. That TIE-first order removes the race is
-a hypothesis until rx5 runs live. Each frame ends with TIE, IEN0,
+clear discards one if it ever does. rx5 ran 1,579 frames live without a
+stall (STATUS); the earlier builds stalled within 21 and 38. Each frame ends with TIE, IEN0,
 ISELR and IR cleared in that order. With DISEL 0 and IPR 0 the completion
 request never reaches the CPU.
 
@@ -431,10 +431,10 @@ moves after an abort.
 
 Live so far (STATUS): three loads stepped up, sent 10, 254 and 38 DTC
 frames, and stalled on the lost TXI edge above (the third with the masked
-TDR-then-TIE kick); fallback recovered every time.
-Unverified: the TIE-first kick (rx5), sustained DTC on TXI4,
-the open-drain XIAO → MAIN direction at 153,600, tap-to-paint time and
-dropped frames under APRS traffic.
+TDR-then-TIE kick); fallback recovered every time. rx5 (TIE first) sent
+1,579 frames with no stall or fallback, and the XIAO → MAIN return path ran
+24 / 0 invalid at 153,600. Unverified: hours of running, tap-to-paint time
+and dropped frames under APRS traffic.
 
 ## Resident link v1 (proposal, not built)
 

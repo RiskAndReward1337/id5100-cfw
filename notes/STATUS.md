@@ -36,9 +36,13 @@ between them let byte 0 reach the shift register first, so the TDRE edge came
 before TIE. Fallback and recovery worked every time. rx4 (`8f66fa8`) masked
 interrupts around the TDR write and TIE; it sent 38 DTC frames and stalled
 with the same snapshot, so the SCR access can still land after TDRE rises.
-rx5 (`03189e7`, sha256 `06663369…`) sets TIE before the TDR write; host
-coverage only, not loaded, and the fix is a hypothesis until it runs live
-([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). The loader now refuses
+rx5 (`03189e7`, sha256 `06663369…`) sets TIE before the TDR write. Live
+(window 4): one step-up, then 1,579 DTC frames with 0 stalls and 0
+fallbacks on MAIN; return path 24 accepted / 0 invalid at 153,600 (first
+evidence for the open-drain XIAO → MAIN direction at speed). A 31 s XIAO
+sample stayed at 153,600 with fallbacks flat, ~44 display commits/s, 0 bad,
+0 wire_lost. Not yet shown: hours of running, APRS traffic, tap-to-paint
+time ([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). The loader now refuses
 remote-auth/revoke unless the installed module matches `--image` byte for
 byte in its read-only sections.
 
