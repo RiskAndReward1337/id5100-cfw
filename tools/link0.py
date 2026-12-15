@@ -45,7 +45,8 @@ MSG_RESULTS = ("ok", "unauthorized", "invalid", "identity", "duplicate", "rate",
 MSG_BOX_STATES = ("empty", "offered", "accepted", "rejected", "sent", "failed")
 # Remote head input (link3, notes/LINK.md "Remote head input").
 HEAD_EVT = 0x12046
-REMOTE_PASSES = 1800 * 1130          # 30 minutes at ~1130 passes/s
+PASSES_PER_S = 1130                   # main-loop passes per second (approximate)
+REMOTE_MINUTES_MAX = 240              # the module compares until-passes as signed 32-bit
 RIN_ON, RIN_ACTIVE, RIN_CLS = 28, 29, 30   # offsets in struct rin (link0.c)
 # link4 (notes/LINK.md "link4"): TXI4 drives the DTC, vector table at BASE.
 DTCST, DTCVBR, ISELR232, IR232, IER1D = 0x8740C, 0x87404, 0x871E8, 0x870E8, 0x8721D
@@ -378,9 +379,12 @@ def msg_command(p: dbg.Port, cmd: bytes) -> None:
               "settings and no latched fault")
 
 
-def remote_command(p: dbg.Port, image: Path, on: bool) -> None:
-    """Local authorization for web control of the head: link3 accepts taps for 30
-    minutes after remote-auth; remote-revoke ends it and releases any press."""
+def remote_command(p: dbg.Port, image: Path, on: bool, minutes: int = 30) -> None:
+    """Local authorization for web control of the head: link3 accepts taps for
+    `minutes` (default 30) after remote-auth; remote-revoke ends it and releases
+    any press. The grant counts main-loop passes, so its length is approximate."""
+    if on and not 1 <= minutes <= REMOTE_MINUTES_MAX:
+        raise SystemExit(f"--minutes must be 1..{REMOTE_MINUTES_MAX}")
     idle_checks(p, want_ptr=True, image=image)
     elf = image.with_suffix(".elf")
     grant, rin = symbol(elf, "_remote_grant"), symbol(elf, "_rin")
@@ -390,10 +394,10 @@ def remote_command(p: dbg.Port, image: Path, on: bool) -> None:
     if not installed_is(p, image):
         raise SystemExit("installed module differs from --image; pass the image that is loaded")
     if on:
-        dbg.write_pool(p, grant, REMOTE_PASSES.to_bytes(4, "big"))
+        dbg.write_pool(p, grant, (minutes * 60 * PASSES_PER_S).to_bytes(4, "big"))
         time.sleep(0.3)
         ok = dbg.peek(p, grant, 4) == bytes(4) and dbg.peek(p, rin + RIN_ON, 1) == b"\x01"
-        print("remote control authorized for 30 minutes" if ok else "grant not taken; is link3 running?")
+        print(f"remote control authorized for ~{minutes} minutes" if ok else "grant not taken; is link3 running?")
     else:
         dbg.write_pool(p, rin + RIN_ON, b"\0")
         release_remote_press(p, image)
@@ -420,6 +424,8 @@ def main() -> int:
     ap.add_argument("action", choices=("status", "load", "unload", "msg-auth", "msg-revoke",
                                        "remote-auth", "remote-revoke", *MODES))
     ap.add_argument("--port", default="/dev/ttyUSB0")
+    ap.add_argument("--minutes", type=int, default=30,
+                    help=f"remote-auth grant length, 1..{REMOTE_MINUTES_MAX} (default 30)")
     ap.add_argument("--image", type=Path, default=ROOT / "work/link0/link0.bin")
     args = ap.parse_args()
     p = open_port(args.port)
@@ -431,7 +437,7 @@ def main() -> int:
         elif args.action == "msg-revoke":
             msg_command(p, b"D")
         elif args.action in ("remote-auth", "remote-revoke"):
-            remote_command(p, args.image, args.action == "remote-auth")
+            remote_command(p, args.image, args.action == "remote-auth", args.minutes)
         elif args.action == "load":
             load(p, args.image)
         elif args.action == "unload":

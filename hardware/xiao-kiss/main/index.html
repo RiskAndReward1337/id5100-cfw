@@ -209,6 +209,7 @@ async function poll(){
   }catch(e){ setLive(false,"offline"); }
   setTimeout(poll,3000);
 }
+let granted=false;
 async function status(){
   try{ const s=await (await fetch("/api/status",{cache:"no-store"})).json();
     document.getElementById("nFr").textContent=s.frames;
@@ -219,8 +220,14 @@ async function status(){
     document.getElementById("rssi").textContent=s.rssi+" dBm";
     document.getElementById("up").textContent=ago(Date.now()-s.uptime_ms);
     document.getElementById("ver").textContent=`${s.version} · ${s.partition}`;
+    /* The radio reports its remote-control grant (stats bit1, link4 rx6+). Only a
+     * grant seen and then lost reads as expired: older modules never set it. */
+    const g=!!s.remote?.granted;
+    if(g&&!granted) remoteSays("remote control on · tap the screen to control the radio");
+    if(!g&&granted) remoteSays("remote control expired · renew with tools/link0.py remote-auth");
+    granted=g;
   }catch(e){}
-  setTimeout(status,10000);
+  setTimeout(status,granted?3000:10000);
 }
 /* ---------- head mirror: framebuffer rendered by tools/headsim/live.py ---------- */
 const lcd=document.getElementById("lcd"), g=lcd.getContext("2d"), img=g.createImageData(320,128);
@@ -245,7 +252,7 @@ async function pollFb(){
       document.getElementById("lcdAge").textContent=fbCount<0?"":`frame ${(age/1000).toFixed(1)} s old`;
     }catch(e){ document.getElementById("lcdState").textContent="XIAO unreachable"; }
   }
-  setTimeout(pollFb,150);
+  setTimeout(pollFb,50);
 }
 paintFb(new ArrayBuffer(5120));
 /* ---------- remote control: taps go to the radio (link3 must be authorized) ---------- */

@@ -232,7 +232,7 @@ static esp_err_t get_status(httpd_req_t *r) {
              "\"last_state\":%u,\"last_result\":%u},"
              "\"remote\":{\"state\":%u,\"id\":%u,\"last_id\":%u,\"last_result\":%u,\"taps\":%lu,"
              "\"keys\":%lu,\"no_target\":%lu,\"applied\":%lu,\"unauthorized\":%lu,\"busy\":%lu,"
-             "\"refused\":%lu,\"expired\":%lu}}",
+             "\"refused\":%lu,\"expired\":%lu,\"granted\":%d}}",
              os, (unsigned long)now_ms(), atomic_load(&frames_total), bridge_subscribed(), rssi, (int)ps,
              (unsigned long)esp_get_free_heap_size(), run ? run->label : "?", d->version, d->date,
              d->time, d->idf_ver, atomic_load(&ota_ok), atomic_load(&ota_fail),
@@ -261,7 +261,9 @@ static esp_err_t get_status(httpd_req_t *r) {
              remote.state, remote.id, remote.last_id, remote.last_result, (unsigned long)remote.taps,
              (unsigned long)remote.keys, (unsigned long)remote.no_target, (unsigned long)remote.applied,
              (unsigned long)remote.unauthorized, (unsigned long)remote.busy, (unsigned long)remote.refused,
-             (unsigned long)remote.expired);
+             (unsigned long)remote.expired,
+             /* MAIN stats bit1 (link4 rx6+); older modules never set it */
+             link_view.stats_seen && (link_view.stats.flags & 2) ? 1 : 0);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, buf);
 }

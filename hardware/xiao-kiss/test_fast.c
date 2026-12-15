@@ -239,8 +239,16 @@ int main(void) {
 
     /* MAIN goes quiet: the DTC is released and the XIAO drops back by itself. */
     step_up(5);
+    /* Stats bit1 shows the grant; its end sends one last stats frame with
+     * bit1 clear before the link falls silent. */
+    for (unsigned i = 0; i < 3 * STATS_TICKS && !(rx.stats.flags & 2); i++) ticks(1);
+    assert(rx.stats.flags & 2);
+    unsigned seen = rx.stats_seen;
     rin.on = 1; rin.until = k.passes + 10;
+    for (unsigned i = 0; i < 400 && rx.stats_seen == seen; i++) ticks(1);
+    assert(rx.stats_seen == seen + 1 && !(rx.stats.flags & 2) && !rin.stats_due);
     ticks(IDLE_OFF + 4 * STATS_TICKS);
+    assert(rx.stats_seen == seen + 1);
     assert(!k.on);
     assert(!fast.on && !(DTCST_ & 1) && (MSTPA_ & 0x08000000u));
     assert(!registers[0x871e8] && !(registers[0x8721d] & 1) && !(SCR & 0x80));

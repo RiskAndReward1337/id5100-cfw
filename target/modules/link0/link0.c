@@ -397,6 +397,8 @@ static unsigned result_frame(void) {
  * (tools/link0.py remote-auth); expires after the granted passes. */
 #define HEAD_EVT 0x12046u
 #define REMOTE_POLL 113u                 /* ~0.1 s polls while remote control is on */
+#define REMOTE_POLL_FAST 57u             /* ~50 ms at 153,600: above the XIAO turnaround (~31 ms
+                                          * in test_fast.c); never over a reply in flight */
 #define HOLD_MIN_MS 80u
 #define HOLD_MAX_MS 300u
 volatile uint32_t remote_grant;          /* written by the host; consumed here */
@@ -404,9 +406,16 @@ static struct {
     uint32_t until, release_at, applied, refused, busy, unauthorized;
     uint16_t id, result_id;
     uint8_t on, active, cls, code, result_due, result;
+    uint8_t was_on, stats_due;           /* appended: link0.py reads on/active/cls by offset */
 } rin;
 static int remote_active(void) {
     return rin.on && (int32_t)(rin.until - k.passes) > 0;
+}
+static unsigned remote_poll(void) {
+#ifdef LINK_FAST
+    if (fast.on) return REMOTE_POLL_FAST;
+#endif
+    return REMOTE_POLL;
 }
 /* Screen touches (any class but the hard-key class 1D) and two hard keys. */
 static int input_allowed(uint8_t cls, uint8_t code) {
@@ -429,6 +438,10 @@ static void input_tick(void) {
         remote_grant = 0;
     }
     if (rin.on && !remote_active()) rin.on = 0;
+    /* Grant ended (expiry or remote-revoke): one stats frame tells the XIAO,
+     * because quiet mode stops streaming once the grant is gone. */
+    if (rin.was_on && !rin.on) rin.stats_due = 1;
+    rin.was_on = rin.on;
     if (rin.active && (int32_t)(k.passes - rin.release_at) >= 0) input_release();
 }
 static int take_input(const uint8_t *b, unsigned len) {
@@ -667,6 +680,10 @@ static unsigned stats_frame(void) {
     uint8_t s[sizeof(struct link_stats)];
     s[0] = 0;
     s[1] = k.on;
+#ifdef LINK_INPUT
+    if (remote_active()) s[1] |= 2;      /* bit1: remote control granted */
+    rin.stats_due = 0;
+#endif
     put32(s + 2, k.ax_lost);
     put32(s + 6, k.ax_sent);
     put32(s + 10, k.runs);
@@ -704,7 +721,7 @@ static unsigned next_frame(void) {
     int msg_poll = 0;
 #endif
 #ifdef LINK_INPUT
-    if (remote_active() && k.passes - peer.last >= REMOTE_POLL) msg_poll = 1;
+    if (remote_active() && !input.n && k.passes - peer.last >= remote_poll()) msg_poll = 1;
 #endif
     unsigned mode = link_mode;
     if (mode == PROBE || msg_poll || (mode == MIRROR && k.passes - peer.last >= STATS_TICKS)) {
@@ -732,6 +749,7 @@ static unsigned next_frame(void) {
         return encode_typed(WIRE, LINK_T_HELLO, &kind, 1, peer.seq, 4);
     }
 #ifdef LINK_INPUT
+    if (rin.stats_due) return stats_frame();
     if (mode != MIRROR && !remote_active()) return 0; /* remote control needs the live screen */
 #else
     if (mode != MIRROR) return 0;
