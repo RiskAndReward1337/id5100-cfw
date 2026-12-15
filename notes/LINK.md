@@ -355,6 +355,30 @@ class for hard keys from byte `0x55` of the mirrored block. link3 accepts
 classes below `0x20`; on screen `1D` only `01` and `04`. Unverified: HOME on
 screens other than Home, QUICK outside `1D`, long press (class `16`), dials.
 
+When the grant ends, inputs are refused and, in quiet mode, MAIN also stops
+streaming the screen (it streams only for MIRROR or an active grant); polls
+drop back to the routine rate. The web page then shows the last screen with
+no indication; renew with `remote-auth`.
+
+**Tap to paint** (`tools/tap_latency.py`: presses MENU through `/api/key`
+and again to close, so nothing is selected; times key to `applied`, to the
+screen class changing in the mirrored block, and to the first renderer
+framebuffer after that). link4 rx5 at 153,600, n=10, medians:
+
+| Setup | Key → screen on XIAO | Key → paint |
+|---|---|---|
+| Wi-Fi modem sleep, renderer 60 ms | 173 ms | 334 ms |
+| Power save off (`ps` 0) | 205 ms | 354 ms |
+| + renderer interval 20 ms (default now) | ~210 ms | 309 ms |
+
+The page polls the framebuffer every 150 ms on top. Power save off cut each
+XIAO HTTP request from ~83 to ~26 ms but not tap latency; the renderer
+itself paints a frame in ~18 ms. Removing the renderer's sleep entirely
+made things worse (it starved the XIAO's single HTTP server). What remains
+is mostly key to screen: MAIN's 100 ms input poll (`REMOTE_POLL`), the
+XIAO's 2.5 ms per-byte reply gap (~40 ms for an offer), the stock UI's own
+redraw and the ~72 ms to send a whole 1,104-byte block at 153,600.
+
 ## link4 (RAM) · DTC transmit at 153,600
 
 link4 is link3 plus `-DLINK_FAST`: MAIN sends through the DTC instead of one
@@ -433,8 +457,10 @@ Live so far (STATUS): three loads stepped up, sent 10, 254 and 38 DTC
 frames, and stalled on the lost TXI edge above (the third with the masked
 TDR-then-TIE kick); fallback recovered every time. rx5 (TIE first) sent
 1,579 frames with no stall or fallback, and the XIAO → MAIN return path ran
-24 / 0 invalid at 153,600. Unverified: hours of running, tap-to-paint time
-and dropped frames under APRS traffic.
+24 / 0 invalid at 153,600; after ~82 min, 251,231 frames, 0 stalls, 0
+fallbacks, 3,588 / 0 invalid, across one XIAO OTA reboot (MAIN counted
+`switches 2`, `fallbacks 0`: why the reboot left no MAIN fallback is not
+yet explained). Unverified: dropped frames under APRS traffic.
 
 ## Resident link v1 (proposal, not built)
 

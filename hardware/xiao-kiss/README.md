@@ -44,16 +44,24 @@ create it. The build fails without it.
 |---|---|
 | `GET /` | Leaflet map, heard list and raw log. AX.25/APRS decoding runs in the browser: uncompressed, compressed and Mic-E positions, objects, items and third-party frames. History is kept in that browser's `localStorage`. Map tiles and Leaflet load from the internet. |
 | `GET /api/frames?since=N` | Raw frames as hex from a 128-entry ring, with XIAO uptime timestamps |
-| `GET /api/status` | Uptime, frame count, BLE subscriber, RSSI, heap, slot, build, return-path receipts and age |
+| `GET /api/status` | Uptime, frame count, BLE subscriber, RSSI, Wi-Fi power-save mode (`ps`, 0 = off), heap, slot, build, return-path receipts and age, link speed (`speed`), remote input counters (`remote`) |
 | `POST /api/ota` | Raw app image with `X-Token`. Rejects non-`xiao_kiss` images before writing. |
 | `GET /api/head?since=SEQ` | Last committed 0x444-byte head display block, as hex. Omitted when unchanged. |
 | `POST /api/head/fb` | 5,120-byte head framebuffer from `tools/headsim/live.py`, with `X-Token` and `X-Seq` |
 | `GET /api/head/fb?since=N` | That framebuffer raw, or 204 when unchanged. `X-Fb-Age` and `X-Behind` report freshness. |
+| `POST /api/touch?x=&y=` | A tap on the 320×128 head screen; the renderer decodes it with the head firmware ([remote input](../../notes/LINK.md#remote-head-input-link3-ram)) |
+| `POST /api/key?k=menu\|home\|dr\|quick` | A hard key for the screen shown; 409 until a screen is mirrored |
+| `GET /api/touch/pending`, `POST /api/input` | Renderer side of tap decoding, with `X-Token` |
+
+Wi-Fi modem sleep is off (`esp_wifi_set_ps(WIFI_PS_NONE)`; the XIAO runs on
+radio power): HTTP round trips dropped from ~83 to ~26 ms. Status `ps`
+shows the mode actually in force, in case BLE coexistence refuses it.
 
 The radio side of the head mirror uses the `link0` or `link1` RAM module and its
 [protocol](../../notes/LINK.md). Run the renderer with
-`work/venv/bin/python tools/headsim/live.py --xiao <ip>`. The page draws a
-pixel-exact head screen above the heard list.
+`work/venv/bin/python tools/headsim/live.py --xiao <ip>` (polls every 20 ms
+by default). The page draws a pixel-exact head screen above the heard list.
+Time web input end to end with `python3 tools/tap_latency.py`.
 
 Update with `hardware/xiao-kiss/ota.sh <ip>`. It pushes
 `work/xiao-web/build/xiao_kiss.bin` and waits for the new slot to report in.

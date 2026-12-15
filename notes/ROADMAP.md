@@ -25,6 +25,12 @@ never vendor images.
 3. With separate owner authorization, verify a dummy-load decode and the
    return ACK through APRSdroid. Measure link throughput and audio noise
    before deciding whether to spend RAM on a faster resident transport.
+4. link4 (RAM, DTC at 153,600) runs clean with rx5; next: dropped frames
+   under APRS traffic, then tap latency (MAIN input poll 100 → 25 ms in an
+   rx6, XIAO reply gap shorter at 153,600, page framebuffer poll 150 → 50
+   ms), a visible "remote control expired" state in the page and a
+   `--minutes` option for `remote-auth` (still local-only). Then the
+   resident link v1 with ESP-driven pages ([LINK](LINK.md)).
 
 ## Completed: clean source publication
 

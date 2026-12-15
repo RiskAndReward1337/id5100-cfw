@@ -48,7 +48,12 @@ median ~210 ms, renderer paint ~310 ms, plus 0-150 ms for the page's poll.
 XIAO Wi-Fi power save off (`8d10e48`, status `ps` 0) cut HTTP round trips
 from ~83 to ~26 ms; renderer interval 20 ms cut screen-to-paint to ~90 ms.
 Not yet shown: APRS traffic
-([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). The loader now refuses
+([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). At ~19:19 MAIN went
+silent (XIAO fell back to 9600, no frames since); the debug cable had been
+unplugged at 19:11 and a radio power cycle, which drops the RAM module, is
+the likely cause. Not yet reloaded. The mirror had already stopped at ~18:47,
+consistent with the remote grant ending (quiet mode streams only while
+authorized). The loader now refuses
 remote-auth/revoke unless the installed module matches `--image` byte for
 byte in its read-only sections.
 

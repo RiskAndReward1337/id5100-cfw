@@ -13,6 +13,8 @@ retain owner-specific paths and are not a general installer API.
 | `combined.py status`, `ui_capture.py` | Read-only status/capture over the exclusive debug port |
 | `headsim/record.py` | Demo capture: the page's framebuffer to GIF, page screenshots, taps/keys and head event presses to drive a clip |
 | `dbg.py` | Debug reads AND writes/calls/module loads; inspect subcommand before use |
+| `link0.py` | Link RAM modules: load/unload/status, `remote-auth`/`remote-revoke`. Writes only after the installed module matches `--image` in every read-only ELF section |
+| `headsim/live.py`, `tap_latency.py` | XIAO head mirror renderer and web key-to-paint timing (presses MENU twice through the XIAO; needs remote-auth) |
 | `combined.py arm/disarm`, `aprsctl.py`, `aprs_burst.py`, `beacon_bench.py` | May change state/key TX; owner authorization required |
 | `aprsrx.py` | RX status/control/monitor; sampling hardware has an ownership lifetime |
 | `aprs_render.py`, `aprs_sdr.py`, `aprs_rx_noise.py` | Local audio/SDR analysis; optional NumPy/SDR/Dire Wolf prerequisites |
