@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
-"""Load, unload and inspect the link0 and link1 RAM modules (notes/LINK.md) over RTS05.
+"""Manage link0 through link4 RAM modules over RTS05 (notes/LINK.md).
 
     python3 tools/link0.py status
-    python3 tools/link0.py load   [--image work/link0/link0.bin]
-    python3 tools/link0.py unload
-    python3 tools/link0.py load --image work/duplex/quiet/link1.bin
-    python3 tools/link0.py probe --image work/duplex/quiet/link1.bin
+    python3 tools/link0.py status --image target/modules/build/link4.bin
 
-load:   idle checks -> (unload whatever tick module is running) -> idle checks
-        -> write in 16-byte steps, read back every 32-byte block and repair
-        any that differ -> enable the tick. Replaces kissrx too.
-unload: clear the module pointer, then if SCI4 was left enabled mid-burst,
-        stop it (SCR=0) and set its module-stop bit again.
+For link4, keep the matching .bin and .elf together. Pass the installed
+build to status, remote-auth, remote-revoke and unload. Before switching
+builds, revoke remote control and unload using the old image. Load replaces
+the running tick module. Unload stops link4 DTC transfers and SCI4 before
+the update-entry utility can reuse the RAM. Use one serial owner at a time.
 
-Touches only MAIN RAM in the module window, the pool module pointer and the
-SCI4 registers. Never arms, keys or changes radio settings. One serial
-owner: dbg.Port takes a lock on the port.
+remote-auth grants web head input for an approximate duration. msg-auth
+separately permits phone message transmission. msg-revoke also disarms AUTO.
 """
 from __future__ import annotations
 
@@ -43,7 +39,7 @@ COMMAND = 0x1C3F8
 MSG_RESULTS = ("ok", "unauthorized", "invalid", "identity", "duplicate", "rate", "busy",
                "cancelled", "interrupted")
 MSG_BOX_STATES = ("empty", "offered", "accepted", "rejected", "sent", "failed")
-# Remote head input (link3, notes/LINK.md "Remote head input").
+# Remote head input (link3 and link4, notes/LINK.md "Remote head input").
 HEAD_EVT = 0x12046
 PASSES_PER_S = 1130                   # main-loop passes per second (approximate)
 REMOTE_MINUTES_MAX = 240              # the module compares until-passes as signed 32-bit
@@ -171,7 +167,7 @@ def sci4_state(p: dbg.Port) -> tuple[bool, int]:
 
 
 def release_remote_press(p: dbg.Port, image: Path | None) -> None:
-    """link3 releases its own presses on a timer; once unloaded it can't. Clear a
+    """The remote module releases its own presses on a timer; once unloaded it can't. Clear a
     press it still holds, only if the event bytes are still the ones it wrote."""
     rin = symbol(image.with_suffix(".elf"), "_rin") if image else None
     if not rin or dbg.peek(p, dbg.MOD_PTR, 4) != BASE.to_bytes(4, "big"):
@@ -380,7 +376,7 @@ def msg_command(p: dbg.Port, cmd: bytes) -> None:
 
 
 def remote_command(p: dbg.Port, image: Path, on: bool, minutes: int = 30) -> None:
-    """Local authorization for web control of the head: link3 accepts taps for
+    """Local authorization for web control of the head: link3 and link4 accept taps for
     `minutes` (default 30) after remote-auth; remote-revoke ends it and releases
     any press. The grant counts main-loop passes, so its length is approximate."""
     if on and not 1 <= minutes <= REMOTE_MINUTES_MAX:
@@ -390,14 +386,14 @@ def remote_command(p: dbg.Port, image: Path, on: bool, minutes: int = 30) -> Non
     grant, rin = symbol(elf, "_remote_grant"), symbol(elf, "_rin")
     end = BASE + image.stat().st_size
     if not grant or not rin or not (BASE + 16 <= grant < end and BASE + 16 <= rin < end):
-        raise SystemExit("this image has no remote input (load link3)")
+        raise SystemExit("this image has no remote input (requires link3 or link4)")
     if not installed_is(p, image):
         raise SystemExit("installed module differs from --image; pass the image that is loaded")
     if on:
         dbg.write_pool(p, grant, (minutes * 60 * PASSES_PER_S).to_bytes(4, "big"))
         time.sleep(0.3)
         ok = dbg.peek(p, grant, 4) == bytes(4) and dbg.peek(p, rin + RIN_ON, 1) == b"\x01"
-        print(f"remote control authorized for ~{minutes} minutes" if ok else "grant not taken; is link3 running?")
+        print(f"remote control authorized for ~{minutes} minutes" if ok else "grant not taken; is the remote module running?")
     else:
         dbg.write_pool(p, rin + RIN_ON, b"\0")
         release_remote_press(p, image)
@@ -426,7 +422,8 @@ def main() -> int:
     ap.add_argument("--port", default="/dev/ttyUSB0")
     ap.add_argument("--minutes", type=int, default=30,
                     help=f"remote-auth grant length, 1..{REMOTE_MINUTES_MAX} (default 30)")
-    ap.add_argument("--image", type=Path, default=ROOT / "work/link0/link0.bin")
+    ap.add_argument("--image", type=Path, default=ROOT / "work/link0/link0.bin",
+                    help="module .bin with matching .elf (default: work/link0/link0.bin)")
     args = ap.parse_args()
     p = open_port(args.port)
     try:
