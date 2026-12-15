@@ -11,7 +11,7 @@ specific notes retain historical receipts and must not override this page.
 | MAIN | **1.86-E00**, companion profile, rx6 at boot; disarmed, TX/RX fault 0, readback matched | 2026-12-15 below |
 | Head | 1.27-000, unchanged | |
 | Link at boot | **link4 rx6** (`b5b40bf7…`) loads itself at `1D000`: quiet, no grant; a 5-minute grant stepped up to 153,600 with no RAM load | 2026-12-15 below |
-| XIAO | `d47e98b` web code on ota_1, valid (reports `ff8246b-dirty`: built before that commit, same contents) | 2026-12-15 below |
+| XIAO | `bce8a78` on ota_0, valid (clean build; page head in a bezel, keys in radio order MENU HOME DR QUICK) | OTA 2026-12-15 |
 | Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |
 | Standalone | Build profile without `--link-msg`; not the installed image | [SETUP-v0.1](../docs/SETUP-v0.1.md#the-three-paths) |
 
