@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Time a web hard key from request to paint, stage by stage (notes/LINK.md).
 
-    python3 tools/tap_latency.py [--xiao 192.168.1.40] [--key menu] [--n 5]
+    python3 tools/tap_latency.py --xiao <xiao-address> [--key menu] [--n 5]
 
 Each trial presses KEY through the XIAO (/api/key, exactly what the web page
 does) and then presses it again to undo, so MENU opens and closes the menu and
@@ -79,7 +79,7 @@ def trial(base: str, key: str, poll: float, limit: float) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--xiao", default="192.168.1.40")
+    ap.add_argument("--xiao", required=True, help="XIAO host or IP")
     ap.add_argument("--key", default="menu", choices=("menu",))
     ap.add_argument("--n", type=int, default=5, help="press/undo pairs")
     ap.add_argument("--poll", type=float, default=0.02)

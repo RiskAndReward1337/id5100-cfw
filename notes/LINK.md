@@ -298,7 +298,17 @@ sent, failed, rejected and reasons. Only a returning ACK proves delivery.
 - Building a 1.84 candidate through `build_integrated.py` without
   overwriting the 1.83 release outputs.
 
-## Boot-loaded link2 (installed in 1.85)
+## Boot-loaded link (link2 in 1.85, link4 from 4f44deb)
+
+**From `4f44deb`, `--link-autoload` embeds link4 rx6**, not link2. The image
+may run to `0x1E448` (link4's transmit buffer); the loader clears the rest
+of the window, copies and verifies, sets PROBE and publishes the pointer.
+`embed_link.py` and `audit_integrated.py` refuse an image whose
+`_remote_grant`, `_rin` or `_link_mode` bytes are nonzero, so remote input
+starts off until `tools/link0.py remote-auth`; the audit also checks the
+TXI4 DTC vector. The 1.86-E00 candidate built this way embeds rx6
+byte for byte (`b5b40bf7…`). It is not installed; the text below describes
+link2 as installed in 1.85.
 
 The optional `--link-msg --link-autoload` profile packages the matching
 link2 binary as flash data. The service copies it into the existing module

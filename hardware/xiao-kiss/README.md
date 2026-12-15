@@ -9,8 +9,8 @@ head-screen mirror and web input, and it updates itself over Wi-Fi.
 
 | MAIN side | Link | What this app does with it |
 |---|---|---|
-| link4 rx6 RAM module (v0.1, loaded with `tools/link0.py`) | 9600, steps up to 153,600 | Frames, display block, status, grant flag, web input, step-up |
-| 1.85 boot-loaded link2 | 9600 | Frames, status, phone-message offers. No display, no input |
+| link4 rx6 (v0.1: in RAM on 1.85, or at boot from a `4f44deb`+ autoload build) | 9600, steps up to 153,600 | Frames, display block, status, grant flag, web input, step-up |
+| link2 (boot-loaded in 1.85) | 9600 | Frames, status, phone-message offers. No display, no input |
 | Standalone build | none | Nothing; leave the XIAO unwired |
 
 ## Data path

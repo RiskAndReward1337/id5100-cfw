@@ -15,26 +15,30 @@ experiments where the interface allows. Keep armed state and explicit actions
 visible on the radio. Publish original source and guarded local generation,
 never vendor images.
 
-## Companion v0.1: link4 rx6 on MAIN 1.85 (current)
+## Companion v0.1: link4 rx6 (RAM on 1.85 today, at boot in 1.86)
 
 Setup and scope: [SETUP-v0.1](../docs/SETUP-v0.1.md). Receipts: [STATUS](STATUS.md).
 
 1. [x] 1.85 companion build installed; link2 loads itself at boot
    (seen after install and after one owner reboot).
-2. [x] link4 rx6 RAM: 153,600 DTC transmit, mirror through the PC renderer,
+2. [x] `--link-autoload` embeds link4 rx6 (`4f44deb`); 1.86-E00 candidate
+   built, audited and dry-run ([STATUS](STATUS.md)).
+3. [ ] Install 1.86 by QUICK; readback; boot with the XIAO absent, late
+   and rebooting; unload then update; QUICK `update_probe` drill; APRS
+   regression pass (any TX only with owner authorization, dummy load).
+4. [x] link4 rx6 RAM: 153,600 DTC transmit, mirror through the PC renderer,
    web touch and HOME/DR/MENU/QUICK under a debug-cable grant, grant
    expiry shown on the page, `remote-auth --minutes`.
-3. [ ] Received APRS at 153,600: drop counts under real traffic.
-4. [ ] Tap latency (~260 ms to a screen change): find where the time goes
+5. [ ] Received APRS at 153,600: drop counts under real traffic.
+6. [ ] Tap latency (~260 ms to a screen change): find where the time goes
    after MAIN applies the press before changing poll or reply timing.
-5. [ ] link2 boot path: cold and warm start with and without the XIAO,
-   simultaneous and late XIAO power, quiet idle, unload and recovery.
-6. [ ] Unverified inputs: HOME off Home, QUICK outside `1D`, long press, dials.
-7. [ ] With separate owner authorization: dummy-load decode and an
+7. [ ] Qualify remote update entry from 1.85/1.86 (non-writing
+   `check-entry` first) so later updates need not use QUICK.
+8. [ ] Unverified inputs: HOME off Home, QUICK outside `1D`, long press, dials.
+9. [ ] With separate owner authorization: dummy-load decode and an
    APRSdroid ACK round trip for phone messaging.
 
-Future work: a resident link4 (loaded at boot instead of link2), an
-on-radio remote-control grant, the switched and isolated XIAO power
+Future work: an on-radio remote-control grant, the switched and isolated XIAO power
 carrier, and the resident link v1 with XIAO-driven pages
 ([LINK](LINK.md#resident-link-v1-proposal-not-built), a proposal).
 

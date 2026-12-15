@@ -13,11 +13,11 @@ Read-only for the radio apart from the taps and keys you ask for. Taps still
 resolve through the head image's touch decoder inside live.py, so live.py
 must be running for `--tap` and any clip.
 
-    python3 tools/headsim/record.py --xiao 192.168.1.40 --shot work/cap/now.png
-    python3 tools/headsim/record.py --xiao 192.168.1.40 --tap 80,60
-    python3 tools/headsim/record.py --xiao 192.168.1.40 --key menu
-    python3 tools/headsim/record.py --xiao 192.168.1.40 --press 1d:08
-    python3 tools/headsim/record.py --xiao 192.168.1.40 --clip aprs-side --out notes/assets/aprs-side.gif
+    python3 tools/headsim/record.py --xiao <xiao-address> --shot work/cap/now.png
+    python3 tools/headsim/record.py --xiao <xiao-address> --tap 80,60
+    python3 tools/headsim/record.py --xiao <xiao-address> --key menu
+    python3 tools/headsim/record.py --xiao <xiao-address> --press 1d:08
+    python3 tools/headsim/record.py --xiao <xiao-address> --clip aprs-side --out notes/assets/aprs-side.gif
 
 `--tap` and `--key` go through the XIAO and the module's own input gate. `--press`
 writes the head's event pair (MAIN `0x12046/47`) directly over the RTS05 cable
@@ -508,7 +508,7 @@ class CDP:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--xiao", default="192.168.1.40", help="XIAO host or IP")
+    ap.add_argument("--xiao", required=True, help="XIAO host or IP")
     ap.add_argument("--shot", type=Path, help="write the current rendered screen as PNG and exit")
     ap.add_argument("--tap", help="send a tap at x,y (head-screen pixels) and report the result")
     ap.add_argument("--key", choices=("quick", "menu"), help="send a whitelisted hard key")

@@ -15,8 +15,12 @@ specific notes retain historical receipts and must not override this page.
 | XIAO | `d47e98b` web code on ota_1, valid (reports `ff8246b-dirty`: built before that commit, same contents) | 2026-12-15 below |
 | Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |
 | Standalone | Build profile without `--link-msg`; not the installed image | [SETUP-v0.1](../docs/SETUP-v0.1.md#the-three-paths) |
+| Next MAIN | **1.86-E00 candidate: rx6 at boot**, built and audited, not installed | 2026-12-15 below |
 
 Open, by path ([setup open checks](../docs/SETUP-v0.1.md#open-checks)):
+1.86: install by physical QUICK (remote entry from 1.85 is unqualified), then
+boot with the XIAO absent, late and rebooting, unload then update, the QUICK
+`update_probe` drill (early boot changed) and an APRS regression pass.
 link4 rx6: RAM-only, debug-cable grant, PC renderer, APRS drops at 153,600
 unmeasured, ~260 ms tap latency unexplained. link2 boot path: cold/warm
 boot, simultaneous power-up, no-peer and late XIAO only partly observed.
@@ -26,6 +30,24 @@ reports extensive APRSdroid receive testing without RF transmission, with
 no receipts recorded here.
 
 ## Evidence log (newest first)
+
+**MAIN 1.86-E00 candidate, 2026-12-15 (not installed).** Source `4f44deb`
+(`--link-autoload` embeds link4 rx6), built in the isolated snapshot
+`work/plan186/candidate` (private) with RX GCC 15.2.0 and the 1.85 flags:
+storage, head title and panel, native dial, reused private memory-name and
+PNW includes, `--link-msg --link-autoload`. Host checks: platform, modules,
+service, 338 Python tests (19 skipped), wirecodec and XIAO host-check
+passed. Updater SHA-256
+`79c3c4536e49b28ee641211e94ba28be8629f55d47084b0a8e2d5da6ed2a9590`.
+Independent audit: protected tail and other CPU images identical, 6 hooks
+plus native dial, UI revision 4, stock scheduler site, payload 86,296 B
+(1.85: 84,848), RX RAM 4,040 B, embedded link4 5,072 B equal to rx6
+(`b5b40bf7…`) with grant, input state and mode zero and the TXI4 vector on
+`txrec`. `install-select` and the offline dry run against 1.85-E00 /
+1.01-E00 / 1.27-000 / 1.14-000 select MAIN only, 0 protected blocks, 3,643
+bulk blocks. Install script: `work/plan186/install-186.sh` (QUICK entry,
+owner clicks). Not done: install, readback, boot and recovery checks, APRS
+regression.
 
 **link4 rx6 live, 2026-12-15.** rx5 was reloaded after the power cycle
 (rebuilt from `03189e7`, hash matched `06663369…`), then replaced by rx6
@@ -100,7 +122,7 @@ byte in its read-only sections.
 from 1.84 in window 6. All 3,637 frames and closing checksum acknowledged.
 NI7O4 returned disarmed, APRS off, no pending request or RX/TX fault.
 Sampled readback matched 92,928 bytes including the changed blocks.
-[Boot-loaded link2](LINK.md#boot-loaded-link2-installed-in-185) appeared at
+[Boot-loaded link2](LINK.md#boot-loaded-link-link2-in-185-link4-from-4f44deb) appeared at
 1D000 without a host load. One accepted reply, zero errors or invalid
 replies, SCI4 stopped, phone disconnected and messaging unauthorized.
 After a separate owner reboot, read-only status before any host probe

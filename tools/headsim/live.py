@@ -2,7 +2,7 @@
 """Live head mirror: render the radio's display block through the real head
 firmware and hand the pixels back to the XIAO web page.
 
-    work/venv/bin/python tools/headsim/live.py --xiao 192.168.1.40
+    work/venv/bin/python tools/headsim/live.py --xiao <xiao-address>
 
 Data path (notes/LINK.md): MAIN RAM 0xC94 display block -> link0 RAM module
 -> SCI4 -> XIAO /api/head -> this process -> head 1.27 image under Unicorn
