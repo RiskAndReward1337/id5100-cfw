@@ -9,6 +9,13 @@ OBJS := entry integrated service clock beacon_run rx_target aprs_fixed aprs_pack
 ifneq ($(findstring -DLINK_MSG,$(EXTRA_CPPFLAGS)),)
 OBJS += aprs_message
 endif
+# MENU > Modchip (EXTRA_CPPFLAGS=-DMODCHIP_MENU): its own top-MENU page; needs the head panel.
+ifneq ($(filter -DMODCHIP_MENU,$(EXTRA_CPPFLAGS)),)
+ifeq ($(filter -DAPRS_HEAD_PANEL,$(EXTRA_CPPFLAGS)),)
+$(error MODCHIP_MENU requires APRS_HEAD_PANEL)
+endif
+OBJS += ui_modchip
+endif
 ifneq ($(filter -DLINK_AUTOLOAD,$(EXTRA_CPPFLAGS)),)
 ifeq ($(filter -DLINK_MSG,$(EXTRA_CPPFLAGS)),)
 $(error LINK_AUTOLOAD requires LINK_MSG)
@@ -51,7 +58,9 @@ $(BUILD)/ui_view.o: ../ui/aprs_view.c ../ui/aprs_view.h runner.h | $(BUILD)
 	$(CC) $(FLAGS) -c $< -o $@
 $(BUILD)/ui_dashboard.o: ../modules/dashboard/dashboard.c ../ui/aprs_view.h ../modules/aprsrx/afsk.h runner.h | $(BUILD)
 	$(CC) $(FLAGS) -DMODULE_NO_HEADER -Dpage=integrated_dashboard_page -c $< -o $@
-$(BUILD)/ui_target.o: ../ui/aprs_target.c ../ui/aprs_target.h ../ui/aprs_controls.h ../ui/aprs_adl_build.h ../ui/aprs_adl.h | $(BUILD)
+$(BUILD)/ui_target.o: ../ui/aprs_target.c ../ui/aprs_target.h ../ui/aprs_controls.h ../ui/aprs_adl_build.h ../ui/aprs_adl.h ../ui/modchip.h ../ui/menu_slots.h ../link_companion.h | $(BUILD)
+	$(CC) $(FLAGS) -c $< -o $@
+$(BUILD)/ui_modchip.o: ../ui/modchip.c ../ui/modchip.h | $(BUILD)
 	$(CC) $(FLAGS) -c $< -o $@
 $(BUILD)/ui_controls.o: ../ui/aprs_controls.c ../ui/aprs_controls.h | $(BUILD)
 	$(CC) $(FLAGS) -c $< -o $@

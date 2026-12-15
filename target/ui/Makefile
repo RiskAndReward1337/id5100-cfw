@@ -19,11 +19,16 @@ $(BUILD)/test_aprsnav: test_aprsnav.c ../modules/aprsnav/aprsnav.c | $(BUILD)
 $(BUILD)/test_aprs_target: ../service/runner.h ../beacon_status.h test_aprs_target.c aprs_target.c aprs_target.h ../aprs_gps.c ../aprs_gps.h aprs_controls.c aprs_controls.h aprs_editor.c aprs_editor.h aprs_geo.c aprs_geo.h ../settings/runtime.c ../settings/preferences.c | $(BUILD)
 	$(HOSTCC) $(CFLAGS) -DAPRS_UI_HOST_TEST -DAPRS_NATIVE_DIAL -DAPRS_HEAD_TITLE -DAPRS_HEAD_PANEL test_aprs_target.c aprs_controls.c aprs_editor.c aprs_geo.c aprs_view.c aprs_adl_build.c ../aprs_gps.c ../settings/runtime.c ../settings/preferences.c ../aprs_packet.c -o $@
 $(BUILD)/test_aprs_target: channel_tune.h ../aprs_channel.h drive_state.h radio_data.h radio_pages.h aprs_head_title.h panel_layout.h aprs_view.c aprs_view.h aprs_adl.h aprs_adl_build.c aprs_adl_build.h
+$(BUILD)/test_aprs_target_modchip: $(BUILD)/test_aprs_target modchip.c modchip.h menu_slots.h ../link_companion.h ../link_msg.h
+	$(HOSTCC) $(CFLAGS) -DAPRS_UI_HOST_TEST -DAPRS_NATIVE_DIAL -DAPRS_HEAD_TITLE -DAPRS_HEAD_PANEL -DMODCHIP_MENU -DLINK_MSG test_aprs_target.c aprs_controls.c aprs_editor.c aprs_geo.c aprs_view.c aprs_adl_build.c modchip.c ../aprs_gps.c ../settings/runtime.c ../settings/preferences.c ../aprs_packet.c -o $@
 $(BUILD)/test_aprs_adl: test_aprs_adl.c aprs_adl_build.c aprs_adl_build.h aprs_adl.h aprs_view.h panel_layout.h | $(BUILD)
 	$(HOSTCC) $(CFLAGS) test_aprs_adl.c aprs_adl_build.c -o $@
 $(BUILD)/test_aprs_editor: test_aprs_editor.c aprs_editor.c aprs_editor.h aprs_geo.c aprs_geo.h ../settings/preferences.c ../aprs_packet.c | $(BUILD)
 	$(HOSTCC) $(CFLAGS) test_aprs_editor.c aprs_editor.c aprs_geo.c ../settings/preferences.c ../aprs_packet.c -o $@
-check: $(BUILD)/test_aprs_adl $(BUILD)/test_aprs_editor $(BUILD)/test_aprs_view $(BUILD)/test_dashboard $(BUILD)/test_uiprobe $(BUILD)/test_homebadge $(BUILD)/test_aprs_controls $(BUILD)/test_aprsnav $(BUILD)/test_aprs_target $(BUILD)/test_aprs_screen
+$(BUILD)/test_modchip: test_modchip.c modchip.c modchip.h aprs_adl_build.c aprs_adl_build.h aprs_adl.h panel_layout.h | $(BUILD)
+	$(HOSTCC) $(CFLAGS) test_modchip.c modchip.c aprs_adl_build.c -o $@
+check: $(BUILD)/test_modchip $(BUILD)/test_aprs_target_modchip $(BUILD)/test_aprs_adl $(BUILD)/test_aprs_editor $(BUILD)/test_aprs_view $(BUILD)/test_dashboard $(BUILD)/test_uiprobe $(BUILD)/test_homebadge $(BUILD)/test_aprs_controls $(BUILD)/test_aprsnav $(BUILD)/test_aprs_target $(BUILD)/test_aprs_screen
+	$(BUILD)/test_modchip
 	$(BUILD)/test_aprs_adl
 	$(BUILD)/test_aprs_editor
 	$(BUILD)/test_aprs_view
@@ -33,6 +38,7 @@ check: $(BUILD)/test_aprs_adl $(BUILD)/test_aprs_editor $(BUILD)/test_aprs_view 
 	$(BUILD)/test_aprs_controls
 	$(BUILD)/test_aprsnav
 	$(BUILD)/test_aprs_target
+	$(BUILD)/test_aprs_target_modchip
 	$(BUILD)/test_aprs_screen
 
 .PHONY: preview

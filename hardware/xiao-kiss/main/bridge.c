@@ -310,6 +310,13 @@ void app_main(void) {
             case LINK_EV_POLL:
                 reply_to_main(&link);
                 break;
+            case LINK_EV_INFO_REQUEST: { /* rx7: the radio's Modchip page asks who we are */
+                uint8_t wire[2 * LINK_INFO_REPLY_LEN + 4], ip[4];
+                const char *build;
+                web_identity(ip, &build);
+                send_to_main(wire, link_info_reply(wire, &link, ip, build), 2500);
+                break;
+            }
             case LINK_EV_CAPS_OFFER: /* link4 step-up: accept at 9600, then switch */
                 if (lspeed_offer_ok(&speed, link.caps_brr)) {
                     uint8_t wire[16];

@@ -18,12 +18,14 @@ SECTIONS
     ASSERT(SIZEOF(.modhdr) == 16, "link4 is an RMOD (page + tick) module")
     /* LONG(0) makes this PROGBITS, so .bss is zero-filled inside the image */
     .data : ALIGN(4) { LONG(0) *(.data .data.*) *(.bss .bss.* COMMON) . = ALIGN(4); } > MOD
-    .lowtext : ALIGN(4) { *(LOWTEXT) } > MOD
+    /* rx7's companion code and the constant section fill the rest below the
+     * vector: the image is otherwise full up to the transmit buffer. */
+    .lowtext : ALIGN(4) { *(LOWTEXT) *(C C.*) } > MOD
     ASSERT(. <= 0x1d3a0, "link4 state overlaps the TXI4 DTC vector at 0x1D3A0")
     .dtcv232 0x1d3a0 : { KEEP(*(.dtcv232)) } > MOD
     ASSERT(SIZEOF(.dtcv232) == 4, "missing TXI4 DTC vector")
     .text 0x1d3a4 : ALIGN(2) { *(.text .text.*) . = ALIGN(4); } > MOD
-    .rodata : ALIGN(4) { *(.rodata .rodata.*) *(C C.*) . = ALIGN(4); } > MOD
+    .rodata : ALIGN(4) { *(.rodata .rodata.*) . = ALIGN(4); } > MOD
     __mod_end = .;
     ASSERT(__mod_end <= 0x1e448, "link4 overlaps its transmit buffer at 0x1E448")
 

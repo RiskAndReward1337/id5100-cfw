@@ -298,6 +298,11 @@ static struct {
     uint32_t last, accepted, errors, invalid;
     uint8_t seq[4], pending, receipt, phone;
 } peer;
+/* A reply to our outstanding poll: same sequence, within `window` passes. */
+__attribute__((noinline)) static int reply_ok(const uint8_t *b, uint32_t window) {
+    return peer.pending && k.passes - peer.last <= window &&
+        b[2] == peer.seq[0] && b[3] == peer.seq[1] && b[4] == peer.seq[2] && b[5] == peer.seq[3];
+}
 
 #ifdef LINK_MSG
 /* Phone messaging transport. The module never decides anything about a message:
@@ -325,9 +330,7 @@ static uint16_t req_crc(const volatile struct link_msg_req *q) {
 /* b: whole body (type .. text). Returns 1 if it was a valid, current offer. */
 static int take_offer(const uint8_t *b, unsigned len) {
     unsigned tl;
-    if (len < LINK_MSG_OFFER_FIXED || b[1] != LINK_MSG_OFFER || !peer.pending ||
-        k.passes - peer.last > OFFER_WINDOW ||
-        b[2] != peer.seq[0] || b[3] != peer.seq[1] || b[4] != peer.seq[2] || b[5] != peer.seq[3])
+    if (len < LINK_MSG_OFFER_FIXED || b[1] != LINK_MSG_OFFER || !reply_ok(b, OFFER_WINDOW))
         return 0;
     tl = b[31];
     if (tl > LINK_MSG_TEXT_MAX || len != LINK_MSG_OFFER_FIXED + tl || b[25] > LINK_MSG_ID_MAX)
@@ -445,9 +448,7 @@ static void input_tick(void) {
     if (rin.active && (int32_t)(k.passes - rin.release_at) >= 0) input_release();
 }
 static int take_input(const uint8_t *b, unsigned len) {
-    if (len != LINK_INPUT_OFFER_LEN || b[1] != LINK_INPUT_OFFER || !peer.pending ||
-        k.passes - peer.last > 1000 ||
-        b[2] != peer.seq[0] || b[3] != peer.seq[1] || b[4] != peer.seq[2] || b[5] != peer.seq[3])
+    if (len != LINK_INPUT_OFFER_LEN || b[1] != LINK_INPUT_OFFER || !reply_ok(b, 1000))
         return 0;
     peer.pending = 0;
     peer.receipt = 1;
@@ -484,6 +485,68 @@ static unsigned input_result_frame(void) {
     return encode_typed(WIRE, LINK_T_INPUT, r, sizeof r, 0, 0);
 }
 #endif
+#ifdef LINK_COMPANION
+#if !defined(LINK_FAST) || !defined(LINK_INPUT)
+#error "LINK_COMPANION (rx7) extends link4"
+#endif
+/* MENU > Modchip (notes/LINK.md "Modchip menu"): status out, grant and
+ * revoke in, through the block in ../../link_companion.h. Only the radio's
+ * own front panel writes a request; the XIAO cannot reach this block. The
+ * image is nearly full, so this code lives below the DTC vector (LOWTEXT). */
+#include "../../link_companion.h"
+#include "../../link_msg.h"
+typedef char comp_after_box[LINK_COMP_ADDR >= LINK_MSG_BOX_ADDR + sizeof(struct link_msg_box) &&
+                            LINK_COMP_ADDR + sizeof(struct link_companion) <= LINK_MSG_WINDOW_END ? 1 : -1];
+#define COMP ((struct link_companion *)&R(LINK_COMP_ADDR))
+#define COMP_CODE __attribute__((section("LOWTEXT"), noinline))
+#define COMP_GRANT_MAX (240u * 60u * LINK_COMP_PASSES_PER_S) /* link0.py's limit */
+#define WATCH_HOLD 3390u    /* ~3 s after the page last asked */
+#define WATCH_POLL 565u     /* ~0.5 s: under IDLE_OFF, so SCI4 (and 153,600) stays up */
+#define INFO_EVERY 33900u   /* ~30 s between identity requests while watched */
+static struct {
+    uint32_t watched_at, info_at;
+    uint8_t started, watched, info_pending;
+} comp;
+COMP_CODE static void comp_tick(void) {
+    struct link_companion *c = COMP;
+    uint32_t req = c->request;
+    if (!comp.started) { /* whatever an earlier module left grants nothing */
+        comp.started = 1;
+        req = c->info = c->watch = 0;
+    }
+    c->request = 0;
+    if (req == LINK_COMP_REVOKE) {
+        rin.until = k.passes;    /* expire: input_tick ends it and tells the XIAO */
+    } else if (req && req <= COMP_GRANT_MAX) {
+        remote_grant = req;      /* the same path as tools/link0.py remote-auth */
+    }
+    if (c->watch) {
+        c->watch = 0;
+        comp.watched = 1;
+        comp.watched_at = k.passes;
+    }
+    if (k.passes - comp.watched_at > WATCH_HOLD) comp.watched = 0;
+    c->passes = k.passes;
+    c->grant_left = remote_active() ? rin.until - k.passes : 0;
+    /* last_ok moves on every accepted reply that proves the XIAO is there */
+    c->peer_age = peer.accepted ? k.passes - fast.last_ok : LINK_COMP_NEVER;
+    c->link = !k.on ? LINK_COMP_IDLE : fast.on ? LINK_COMP_FAST : LINK_COMP_SLOW;
+    c->phone = peer.phone;
+    c->magic = LINK_COMP_MAGIC;
+}
+/* Polls while the page is open; every INFO_EVERY one of them asks who the
+ * XIAO is instead (an older XIAO leaves it unanswered). */
+COMP_CODE static unsigned comp_poll_type(void) {
+    if (comp.info_pending) {         /* unanswered: an older XIAO, or a lost frame */
+        comp.info_pending = 0;
+        comp.info_at = k.passes;     /* do not ask again for INFO_EVERY */
+    } else if (comp.watched && peer.accepted && (!comp.info_at || k.passes - comp.info_at >= INFO_EVERY)) {
+        comp.info_pending = 1;
+        return LINK_T_INFO;
+    }
+    return LINK_T_HELLO;
+}
+#endif
 static void receive(void) {
     uint8_t status = SSR;
     if (status & 0x38) {
@@ -510,11 +573,25 @@ static void receive(void) {
         return;
     }
 #endif
+#ifdef LINK_COMPANION
+    /* An identity reply answers the poll it replaced: keep the 12 identity
+     * bytes, then accept it like an ordinary reply (phone state unchanged). */
+    if (b[0] == LINK_T_INFO && len == LINK_INFO_REPLY_LEN && b[1] == LINK_INFO_REPLY &&
+        comp.info_pending && reply_ok(b, 1000)) {
+        uint8_t *id = COMP->ip;      /* ip[4] then xver[8]; the radio filters the text */
+        for (unsigned i = 0; i < 12; i++) id[i] = b[6 + i];
+        COMP->info = 1;
+        comp.info_pending = 0;
+        comp.info_at = k.passes;
+        b[0] = LINK_T_HELLO;         /* b[1]: LINK_INFO_REPLY == LINK_REPLY */
+        b[6] = peer.phone;
+        len = 7;
+    }
+#endif
 #ifdef LINK_FAST
     if (b[0] == LINK_T_CAPS) {
-        if (len == LINK_CAPS_LEN && b[1] == LINK_CAPS_ACCEPT && fast.offered && peer.pending &&
-            k.passes - peer.last <= 1000 && b[6] == LINK_BRR_FAST &&
-            b[2] == peer.seq[0] && b[3] == peer.seq[1] && b[4] == peer.seq[2] && b[5] == peer.seq[3]) {
+        if (len == LINK_CAPS_LEN && b[1] == LINK_CAPS_ACCEPT && fast.offered && b[6] == LINK_BRR_FAST &&
+            reply_ok(b, 1000)) {
             peer.pending = 0;
             peer.accepted++;
             fast.offered = 0;
@@ -525,10 +602,7 @@ static void receive(void) {
         return;
     }
 #endif
-    if (len != 7 || b[0] != LINK_T_HELLO || b[1] != LINK_REPLY ||
-        !peer.pending || k.passes - peer.last > 1000 || b[6] > 1 ||
-        b[2] != peer.seq[0] || b[3] != peer.seq[1] ||
-        b[4] != peer.seq[2] || b[5] != peer.seq[3]) {
+    if (len != 7 || b[0] != LINK_T_HELLO || b[1] != LINK_REPLY || b[6] > 1 || !reply_ok(b, 1000)) {
         peer.invalid++;
         return;
     }
@@ -723,6 +797,9 @@ static unsigned next_frame(void) {
 #ifdef LINK_INPUT
     if (remote_active() && !input.n && k.passes - peer.last >= remote_poll()) msg_poll = 1;
 #endif
+#ifdef LINK_COMPANION
+    if (comp.watched && k.passes - peer.last >= WATCH_POLL) msg_poll = 1; /* page open */
+#endif
     unsigned mode = link_mode;
     if (mode == PROBE || msg_poll || (mode == MIRROR && k.passes - peer.last >= STATS_TICKS)) {
         if (mode == PROBE) link_mode = QUIET;
@@ -742,11 +819,15 @@ static unsigned next_frame(void) {
             return encode_typed(WIRE, LINK_T_CAPS, o, sizeof o, 0, 0);
         }
 #endif
-        uint8_t kind = LINK_POLL;
+        uint8_t kind = LINK_POLL, type = LINK_T_HELLO;
+#ifdef LINK_COMPANION
+        type = (uint8_t)comp_poll_type();
+        if (type == LINK_T_INFO) kind = LINK_INFO_REQUEST;
+#endif
         peer.last = k.passes;
         put32(peer.seq, k.passes);
         peer.pending = 1;
-        return encode_typed(WIRE, LINK_T_HELLO, &kind, 1, peer.seq, 4);
+        return encode_typed(WIRE, type, &kind, 1, peer.seq, 4);
     }
 #ifdef LINK_INPUT
     if (rin.stats_due) return stats_frame();
@@ -797,6 +878,9 @@ static int sci_on(void) {
 
 void tick(void) {
     k.passes++;
+#ifdef LINK_COMPANION
+    comp_tick();             /* before input_tick: a grant takes the remote-auth path */
+#endif
 #ifdef LINK_INPUT
     input_tick();
 #endif

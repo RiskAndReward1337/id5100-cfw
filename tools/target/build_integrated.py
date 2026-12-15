@@ -20,11 +20,18 @@ INDEX_RECORD0 = 0xFFFA8B6C          # {count, pad[3], list ptr BE, flags}
 PAGE_SLOT_MENU = 0xFFFA4FD0         # screen 1: {handler BE, class, ...}
 MENU_LIST = 0xFFFFAF00
 MENU_ITEM = bytes([1, 0x00, 0x56])
+# MENU > Modchip (--modchip-menu, notes/MENU-NATIVE.md "Slots"): one more item
+# for free stock screen 36, whose empty page record (handler 0, class 1D)
+# becomes a copy of Version's: the gated platform page_entry.
+MODCHIP_SCREEN = 0x24
+MODCHIP_ITEM = bytes([1, 0x00, MODCHIP_SCREEN])
+PAGE_TABLE = 0xFFFA4FD0             # record for screen n at PAGE_TABLE + 8 * (n - 1)
+FREE_SCREEN_RECORD = bytes([0, 0, 0, 0, 0x1D, 0, 0, 0])
 DIAL_SITE = 0xFFF3B6E5
 DIAL_STOCK = bytes.fromhex("5b7139091c")
 
 
-def menu_patches(image: bytes, menu_entry: int):
+def menu_patches(image: bytes, menu_entry: int, page_entry: int | None = None):
     base = 0xFFF00000
     def at(address, n):
         return image[address - base:address - base + n]
@@ -33,21 +40,33 @@ def menu_patches(image: bytes, menu_entry: int):
     if record != bytes([22, 0, 0, 0]) + (0xFFFBDFA3).to_bytes(4, "big"):
         raise SystemExit(f"top MENU index record is not stock: {record.hex(' ')}")
     items = at(pointer, 3 * count)
-    if MENU_ITEM in [items[i:i + 3] for i in range(0, len(items), 3)]:
-        raise SystemExit("stock top MENU already holds the Version item")
-    new = items + MENU_ITEM
+    present = [items[i:i + 3] for i in range(0, len(items), 3)]
+    if MENU_ITEM in present or MODCHIP_ITEM in present:
+        raise SystemExit("stock top MENU already holds the Version or screen-36 item")
+    new = items + MENU_ITEM + (MODCHIP_ITEM if page_entry is not None else b"")
     if at(MENU_LIST, len(new)) != b"\xff" * len(new):
         raise SystemExit("APRS menu list area is not erased")
     slot = at(PAGE_SLOT_MENU, 4)
     if slot != (0xFFF2E062).to_bytes(4, "big"):
         raise SystemExit(f"screen 1 page handler is not stock: {slot.hex(' ')}")
-    return (
+    added = len(new) // 3 - count
+    patches = (
         (MENU_LIST, b"\xff" * len(new), new, "payload",
-         "top MENU list: the 22 stock items plus {1, 0x56} for MENU > APRS"),
-        (INDEX_RECORD0, record, bytes([count + 1, 0, 0, 0]) + MENU_LIST.to_bytes(4, "big"), "payload",
-         "top MENU index record 0: one more item, list moved to the copy"),
+         "top MENU list: the 22 stock items plus {1, 0x56} for MENU > APRS" +
+         (" and {1, 0x24} for MENU > Modchip" if added == 2 else "")),
+        (INDEX_RECORD0, record, bytes([count + added, 0, 0, 0]) + MENU_LIST.to_bytes(4, "big"), "payload",
+         f"top MENU index record 0: {added} more item(s), list moved to the copy"),
         (PAGE_SLOT_MENU, slot, menu_entry.to_bytes(4, "big"), "handler-vector",
          "screen 1 (top MENU) page builder -> gated integrated_menu_entry; labels the APRS cell"),
+    )
+    if page_entry is None:
+        return patches
+    free = PAGE_TABLE + 8 * (MODCHIP_SCREEN - 1)
+    if at(free, 8) != FREE_SCREEN_RECORD:
+        raise SystemExit(f"screen 36 page record is not the free stock one: {at(free, 8).hex(' ')}")
+    return patches + (
+        (free, FREE_SCREEN_RECORD, page_entry.to_bytes(4, "big") + FREE_SCREEN_RECORD[4:], "handler-vector",
+         "screen 36 (free) -> gated platform page_entry, class 1D like Version: MENU > Modchip"),
     )
 
 
@@ -71,11 +90,16 @@ def main():
                          "(as 1.83 reused 1.82's) instead of regenerating them from private files")
     ap.add_argument("--link-msg", action="store_true",
                     help="phone APRS messaging via the XIAO link (notes/LINK.md); off = standalone CFW")
+    ap.add_argument("--modchip-menu", action="store_true",
+                    help="MENU > Modchip: its own top-MENU page for the link (requires --link-msg, "
+                         "--aprs-head-panel and head 1.28 for its label)")
     ap.add_argument("--link-autoload", action="store_true",
                     help="embed link4 and start it quiet after QUICK; remote input off until granted (requires --link-msg)")
     a = ap.parse_args()
     if a.link_autoload and not a.link_msg:
         ap.error("--link-autoload requires --link-msg")
+    if a.modchip_menu and not (a.link_msg and a.aprs_head_panel):
+        ap.error("--modchip-menu requires --link-msg and --aprs-head-panel")
     if len(a.trigger.encode("ascii")) != 8:
         ap.error("trigger must be eight ASCII bytes")
     defines = []
@@ -90,6 +114,8 @@ def main():
         defines.append("-DLINK_MSG")
     if a.link_autoload:
         defines.append("-DLINK_AUTOLOAD")
+    if a.modchip_menu:
+        defines.append("-DMODCHIP_MENU")
     if a.aprs_bank:
         from aprs_bank import generate as generate_bank
         if generate_bank(a.aprs_bank, ROOT / "work/integrated-build/aprs_bank.inc"):
@@ -143,7 +169,13 @@ role = "cave-payload"
 reason = "permanent RX, timed measured-fix TX, status and private RAM initializer"
 ''')
         stock = (ROOT / "work/images/M_app.bin").read_bytes()
-        for address, expected, value, role, reason in menu_patches(stock, syms["_integrated_menu_entry"]):
+        page_entry = None
+        if a.modchip_menu:
+            plat = {p[2]: int(p[0], 16) for line in
+                    (ROOT / "work/platform-integrated/platform.syms").read_text().splitlines()
+                    if len(p := line.split()) == 3}
+            page_entry = plat["_page_entry"]
+        for address, expected, value, role, reason in menu_patches(stock, syms["_integrated_menu_entry"], page_entry):
             out.write(f'''\n[[patch]]
 image = "M_app"
 at = "0x{address:08x}"

@@ -15,3 +15,4 @@ void web_link_speed(unsigned baud, unsigned switches, unsigned fallbacks, unsign
 int bridge_subscribed(void);
 
 void web_receipt(const struct link_rx *r);
+void web_identity(uint8_t ip[4], const char **build); /* for MENU > Modchip on the radio */

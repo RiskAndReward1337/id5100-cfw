@@ -748,6 +748,89 @@ static void test_menu(void)
     aprs_ui_page(ram + 0xd1c);
     key(0x1d, 1); assert(!aprs_ui_action(0x21) && EDITOR->page == EDITOR_SETTINGS); release();
 }
+#ifdef MODCHIP_MENU
+/* MENU > Modchip: slot labels in the top MENU, its own screen, and the
+ * companion block (grant/revoke requests) plus 'M'/'m' for messaging. */
+static void test_modchip(void)
+{
+    uint8_t *ram = aprs_ui_test_ram, *page = ram + 0xd1c;
+    const unsigned now = BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, now_ms);
+#define COMP(f) (LINK_COMP_ADDR + (unsigned)offsetof(struct link_companion, f))
+    unsigned i;
+    reset();
+    memcpy(ram + 0x12038, "128000", 6);
+    /* Working list: 21 stock items, APRS (21), Modchip (22); page 3 shows 16..22. */
+    for (i = 0; i < 21; ++i) { ram[0x11068 + 3*i] = 1; ram[0x11068 + 3*i + 2] = (uint8_t)(i + 3); }
+    ram[0x11068 + 63] = 1; ram[0x11068 + 65] = 0x56;
+    ram[0x11068 + 66] = 1; ram[0x11068 + 68] = MODCHIP_SCREEN;
+    w16(0xbf26, 23); w16(0xbf22, 22); w16(0xbf20, 16); w16(0xbf24, 8); w16(0xbf1e, 22);
+    for (i = 0; i < 8; ++i) { ram[0xd24 + 4*i] = 1; ram[0xd24 + 4*i + 1] = (uint8_t)(i + 18); }
+    ram[0xd24 + 21] = 0x55;                                   /* APRS cell: Version's row */
+    ram[0xd24 + 25] = MODCHIP_SCREEN - 1;                     /* Modchip cell: row 35 */
+    (void)aprs_menu_page(1, 0, 0, 0);
+    assert(ram[0xd24 + 21] == 1 && ram[0xd24 + 25] == MENU_SLOT_ROW0);
+    assert(!memcmp(ram + 0xc94 + MENU_SLOT_OFFSET, "MODCHIP", 8));
+    assert(ram[0xc94 + MENU_SLOT_OFFSET + MENU_SLOT_TEXT] == 1);           /* icon byte */
+    assert(!memcmp(ram + 0xc94 + MENU_SLOT_OFFSET + MENU_SLOT_TEXT + 1, "Modchip", 8));
+    for (i = MENU_SLOT_BYTES; i < MENU_SLOT_COUNT * MENU_SLOT_BYTES; ++i)
+        assert(!ram[0xc94 + MENU_SLOT_OFFSET + i]);                          /* unused slots empty */
+    /* A 1.27 head has no slot labels: the item leaves the end of the list. */
+    memcpy(ram + 0x12038, "127000", 6);
+    (void)aprs_menu_page(1, 0, 0, 0);
+    assert(rd16(0xbf26) == 22 && rd16(0xbf22) == 21 && rd16(0xbf1e) == 21 && rd16(0xbf20) == 16);
+    memcpy(ram + 0x12038, "128000", 6);
+
+    /* The page, no module loaded. */
+    screen(MODCHIP_SCREEN, 2); ram[0xce9] = 0x1d;
+    page[0] = 9; page[1] = 85; page[2] = 0;
+    aprs_ui_page(page);
+    assert(page_row(0, "Modchip") && page_row(2, "> Remote control") && page_row(4, "  Link"));
+    assert(ui_panel_kind(page) == PANEL_LIST && ui_panel_action(page) == PANEL_SELECT);
+    assert(ram[ADL_RAM] == ADL_MAGIC0 && ram[ADL_RAM + 3] == ADL_SCREEN_PANEL && !ram[COMP(watch)]);
+    key(0x1d, PANEL_CONFIRM_KEY); assert(!aprs_ui_action(0x21) && !rd32(COMP(request))); release();
+
+    /* rx7 running at 153,600 with its identity. */
+    w32(0x1c00c, 0x1d000); w32(LINK_COMP_ADDR, LINK_COMP_MAGIC); w32(COMP(passes), 1234);
+    ram[COMP(link)] = LINK_COMP_FAST; w32(COMP(peer_age), 2u * LINK_COMP_PASSES_PER_S);
+    ram[COMP(info)] = 1; ram[COMP(ip)] = 10; ram[COMP(ip) + 3] = 7; memcpy(ram + COMP(xver), "abc1234", 8);
+    w32(now, 10000);
+    page[0] = 9; page[1] = 85; page[2] = 0;
+    aprs_ui_page(page);
+    assert(page_row(4, "  Link             153,600") && page_row(5, "  XIAO            10.0.0.7"));
+    assert(page_row(6, "  XIAO build       abc1234") && ram[COMP(watch)] == 1);
+    /* OK grants 30 minutes through the module's request word; holding repeats nothing. */
+    key(0x1d, PANEL_CONFIRM_KEY);
+    assert(!aprs_ui_action(0x21) && rd32(COMP(request)) == 30u * 60u * LINK_COMP_PASSES_PER_S);
+    w32(COMP(request), 0);
+    assert(!aprs_ui_action(0x22) && !aprs_ui_action(0x21) && !rd32(COMP(request)));
+    release();
+    w32(COMP(grant_left), 600u * LINK_COMP_PASSES_PER_S);
+    page[0] = 9; page[1] = 85; page[2] = 0; aprs_ui_page(page);
+    assert(page_row(2, "> Remote control    10 min"));
+    key(0x1d, 4); assert(!aprs_ui_action(0x21) && rd32(COMP(request)) == LINK_COMP_REVOKE); release();
+    /* Down to messages: QUICK authorizes through 'M', then 'm' ends it. */
+    press(7);
+    key(0x1d, 4); assert(!aprs_ui_action(0x21) && ram[0x1c3f8] == 'M'); release();
+    ram[0x1c3f8] = 0;
+    w32(LINK_MSG_STATE_ADDR, LINK_MSG_STATE_MAGIC);
+    ram[LINK_MSG_STATE_ADDR + offsetof(struct link_msg_state, authorized)] = 1;
+    w32(LINK_MSG_STATE_ADDR + offsetof(struct link_msg_state, auth_until_ms), 10000 + 90000);
+    page[0] = 9; page[1] = 85; page[2] = 0; aprs_ui_page(page);
+    assert(page_row(3, "> Phone messages     2 min"));
+    key(0x1d, PANEL_CONFIRM_KEY); assert(!aprs_ui_action(0x21) && ram[0x1c3f8] == 'm'); release();
+    /* BACK and MENU stay stock. */
+    key(0x1d, 8); assert(aprs_ui_action(0x21) == mapped); release();
+    key(0x1d, 1); assert(aprs_ui_action(0x21) == mapped); release();
+    /* A module that stopped counting is gone after two seconds. */
+    w32(now, 13000);
+    page[0] = 9; page[1] = 85; page[2] = 0; aprs_ui_page(page);
+    assert(page_row(4, "  Link           No module"));
+    /* Leaving for the MENU removes the panel record. */
+    screen(1, 1); ram[0xce9] = 6; aprs_ui_tick();
+    assert(!ram[ADL_RAM]);
+#undef COMP
+}
+#endif
 int main(void)
 {
     uint8_t *title_page = aprs_ui_test_ram + 0xd1c;
@@ -980,5 +1063,9 @@ int main(void)
     test_menu();
     puts("APRS target UI: deferred stock navigation, displayed explicit commands, key consumption, "
          "repeats, stock-overlay suspension/resume at exact depth and leave guards passed");
+#ifdef MODCHIP_MENU
+    test_modchip();
+    printf("modchip glue passed\n");
+#endif
     return 0;
 }

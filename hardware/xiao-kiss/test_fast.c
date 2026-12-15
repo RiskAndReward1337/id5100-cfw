@@ -22,7 +22,7 @@ static struct parser parser;
 static struct link_rx rx;
 static struct rin xin;
 static struct lspeed ls;
-static unsigned polls, offers, dropped;
+static unsigned polls, offers, dropped, info_requests, old_xiao;
 static uint32_t now_ms;
 #define BRR_REG registers[0x88261]
 /* Wire capture while tracking: what MAIN meant to send vs what left TDR. */
@@ -38,6 +38,7 @@ void host_tx(uint8_t b) {
     unsigned n;
     switch (link_rx_body(&rx, parser.data, len, &ax, &n)) {
     case LINK_EV_POLL: polls++; break;
+    case LINK_EV_INFO_REQUEST: polls++; info_requests++; break;
     case LINK_EV_CAPS_OFFER: offers++; break;
     case LINK_EV_INPUT_RESULT: rin_result(&xin, rx.in_id, rx.in_result); break;
     }
@@ -116,7 +117,7 @@ static void inject(const uint8_t *w, unsigned n) { /* paced like bridge.c */
 }
 /* Answer the next poll or offer as bridge.c does. 0 none, 1 reply, 2 input, 3 accept. */
 static int answer(void) {
-    unsigned p = polls, o = offers;
+    unsigned p = polls, o = offers, q = info_requests;
     for (unsigned i = 0; i < 4 * STATS_TICKS && polls == p && offers == o; i++) ticks(1);
     if (polls == p && offers == o) return 0;
     uint8_t w[MAX_WIRE];
@@ -125,6 +126,12 @@ static int answer(void) {
         inject(w, link_caps_accept(w, &rx));
         lspeed_switch(&ls, now_ms);
         return 3;
+    }
+    if (info_requests != q) { /* rx7 asks who we are; an older XIAO ignores it */
+        static const uint8_t ip[4] = {10, 0, 0, 7};
+        if (old_xiao) return 4;
+        inject(w, link_info_reply(w, &rx, ip, "abc1234"));
+        return 5;
     }
     if (rin_offerable(&xin, now_ms)) { inject(w, rin_offer(w, rx.challenge, &xin, now_ms)); return 2; }
     inject(w, link_reply(w, &rx, 1));
@@ -254,6 +261,57 @@ int main(void) {
     assert(!registers[0x871e8] && !(registers[0x8721d] & 1) && !(SCR & 0x80));
     assert(ls.brr == LINK_BRR_SLOW);
 
+    /* rx7 companion block (MENU > Modchip). Quiet, nothing granted. */
+    volatile struct link_companion *c = COMP;
+    assert(c->magic == LINK_COMP_MAGIC && c->link == LINK_COMP_IDLE && !c->grant_left && !c->info);
+    assert(c->passes == k.passes);
+    /* The page opens: it keeps setting watch, the link wakes and polls, and
+     * the first poll it can spare asks who the XIAO is. */
+    unsigned asked = info_requests, r = 0;
+    for (int i = 0; i < 200 && r != 5; i++) { c->watch = 1; r = answer(); }
+    assert(r == 5 && info_requests == asked + 1);
+    ticks(5);
+    assert(c->info && c->ip[0] == 10 && c->ip[3] == 7 && !memcmp((const void *)c->xver, "abc1234", 8));
+    assert(c->peer_age < 400 && c->link != LINK_COMP_IDLE && !rin.on);
+    /* While watched it keeps polling; no second request inside INFO_EVERY. */
+    /* It steps up once, then stays: SCI4 never idles off between page polls. */
+    for (int i = 0; i < 20 && !fast.on; i++) { c->watch = 1; (void)answer(); }
+    for (unsigned i = 0; i < 300 && !fast.on; i++) ticks(1);
+    unsigned sw = fast.switches;
+    for (int i = 0; i < 5; i++) { c->watch = 1; r = answer(); assert(r == 1); }
+    assert(info_requests == asked + 1 && fast.switches == sw && fast.on && c->link == LINK_COMP_FAST);
+    /* A grant from the front panel takes the remote-auth path. */
+    c->request = 60u * LINK_COMP_PASSES_PER_S;
+    ticks(2);
+    assert(!c->request && rin.on && c->grant_left > 59u * LINK_COMP_PASSES_PER_S);
+    for (unsigned i = 0; i < 3 * STATS_TICKS && !(rx.stats.flags & 2); i++) { c->watch = 1; ticks(1); }
+    assert(rx.stats.flags & 2);
+    /* Revoke: the grant expires through input_tick, which tells the XIAO. */
+    seen = rx.stats_seen;
+    c->request = LINK_COMP_REVOKE;
+    for (unsigned i = 0; i < 400 && rx.stats_seen == seen; i++) ticks(1);
+    assert(!rin.on && !c->grant_left && !c->request && !(rx.stats.flags & 2));
+    /* Out of range: ignored. A request left by an earlier module: dropped at start. */
+    c->request = COMP_GRANT_MAX + 1u;
+    ticks(2);
+    assert(!rin.on && !c->request);
+    comp.started = 0;
+    c->request = 1000;
+    ticks(2);
+    assert(!rin.on && !c->request && !c->info);
+    /* An older XIAO never answers the identity request: it stays unknown, the
+     * link keeps working, and it is not asked again for INFO_EVERY. */
+    old_xiao = 1; comp.info_at = 0;
+    asked = info_requests; r = 0;
+    for (int i = 0; i < 200 && r != 4; i++) { c->watch = 1; r = answer(); }
+    assert(r == 4 && !c->info);
+    for (int i = 0; i < 5; i++) { c->watch = 1; r = answer(); assert(r == 1 || r == 3); }
+    assert(info_requests == asked + 1 && !c->info && fast.on);
+    /* The page closes: watch stops, the link goes quiet again. */
+    ticks(WATCH_HOLD + IDLE_OFF + 4 * STATS_TICKS);
+    assert(!comp.watched && !k.on && c->link == LINK_COMP_IDLE);
+
+    printf("rx7 companion passed: identity, grant, revoke, stale and oversize requests, older XIAO\n");
     printf("link4 passed: %u switches, %u fallbacks, %u stalls, %u DTC frames, exact wire bytes, %u bad\n",
            (unsigned)fast.switches, (unsigned)fast.fallbacks, (unsigned)fast.stalls, (unsigned)fast.kicks,
            (unsigned)rx.bad);

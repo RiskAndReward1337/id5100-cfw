@@ -25,7 +25,7 @@ struct link_rx {
 };
 
 enum { LINK_EV_NONE, LINK_EV_AX25, LINK_EV_COMMIT, LINK_EV_STATS, LINK_EV_POLL, LINK_EV_RECEIPT,
-       LINK_EV_MSG_RESULT, LINK_EV_INPUT_RESULT, LINK_EV_CAPS_OFFER };
+       LINK_EV_MSG_RESULT, LINK_EV_INPUT_RESULT, LINK_EV_CAPS_OFFER, LINK_EV_INFO_REQUEST };
 
 static inline unsigned link_covered_all(const struct link_rx *r) {
     for (unsigned i = 0; i < LINK_BLOCK; i++)
@@ -87,6 +87,12 @@ static inline int link_rx_body(struct link_rx *r, const uint8_t *body, unsigned 
             return LINK_EV_RECEIPT;
         }
         break;
+    case LINK_T_INFO: /* rx7 asks who we are in place of a poll; same challenge rules */
+        if (len != LINK_INFO_REQUEST_LEN || body[1] != LINK_INFO_REQUEST) break;
+        memcpy(r->challenge, body + 2, 4);
+        r->waiting = 1;
+        r->polls++;
+        return LINK_EV_INFO_REQUEST;
     case LINK_T_CAPS:
         if (len != LINK_CAPS_LEN || body[1] != LINK_CAPS_OFFER) break;
         memcpy(r->caps_seq, body + 2, 4);
@@ -124,6 +130,16 @@ static inline uint32_t link_be32(const uint8_t *p) {
 static inline unsigned link_caps_accept(uint8_t *wire, const struct link_rx *r) {
     uint8_t b[6] = {LINK_CAPS_ACCEPT, r->caps_seq[0], r->caps_seq[1], r->caps_seq[2], r->caps_seq[3], r->caps_brr};
     return encode_typed(wire, LINK_T_CAPS, b, sizeof b, 0, 0);
+}
+
+/* Answer an identity request: station IPv4 (0.0.0.0 = not joined) and build id. */
+static inline unsigned link_info_reply(uint8_t *wire, const struct link_rx *r, const uint8_t ip[4],
+                                       const char *build) {
+    uint8_t b[LINK_INFO_REPLY_LEN - 1] = {LINK_INFO_REPLY};
+    memcpy(b + 1, r->challenge, 4);
+    memcpy(b + 5, ip, 4);
+    for (unsigned i = 0; i < 8 && build[i]; i++) b[9 + i] = (uint8_t)build[i];
+    return encode_typed(wire, LINK_T_INFO, b, sizeof b, 0, 0);
 }
 
 static inline unsigned link_reply(uint8_t *wire, const struct link_rx *r, int subscribed) {

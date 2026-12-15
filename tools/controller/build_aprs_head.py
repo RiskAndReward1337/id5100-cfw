@@ -87,12 +87,35 @@ def assemble(directory, panel, adl=False):
     return hook, shim, target
 
 
+# Top-MENU slots (head 1.28, target/ui/menu_slots.h): three stock-blank label
+# rows whose four string pointers aim into the head's published copy of the
+# display block, where MAIN writes each slot's text while the top MENU shows.
+# Data only: no head code changes.
+def menu_slots():
+    text = (ROOT / "target/ui/menu_slots.h").read_text()
+    value = {m[1]: int(m[2], 0) for m in re.finditer(r"#define (MENU_SLOT_\w+) (0x[0-9a-f]+|\d+)u", text)}
+    rows = [value[f"MENU_SLOT_ROW{k}"] for k in range(value["MENU_SLOT_COUNT"])]
+    return rows, value
+
+
+def menu_slot_entries():
+    rows, v = menu_slots()
+    entries = []
+    for k, row in enumerate(rows):
+        upper = v["MENU_SLOT_HEAD_BLOCK"] + v["MENU_SLOT_OFFSET"] + k * v["MENU_SLOT_BYTES"]
+        mixed = upper + v["MENU_SLOT_TEXT"]
+        record = bytes.fromhex("01 01 01 00") + b"".join(a.to_bytes(4, "little") for a in (upper, mixed, upper, mixed))
+        entries.append((LABEL_TABLE + 20 * row, LABEL_ROW_STOCK, record, "payload",
+                        f"menu label row {row} -> MENU slot {k} text in the display block"))
+    return tuple(entries)
+
+
 def extract(path):
     raw, build, official = patcher.load_artifact(path)
     return patcher.extract(raw, build, verify_hashes=official)
 
 
-def build(main_artifact, main_manifest, output, trigger, panel=False, adl=False):
+def build(main_artifact, main_manifest, output, trigger, panel=False, adl=False, slots=False):
     if main_artifact.resolve() == output.resolve():
         raise ValueError("choose a different path for the combined image")
     if panel and adl:
@@ -121,6 +144,10 @@ def build(main_artifact, main_manifest, output, trigger, panel=False, adl=False)
         if CAVE + len(shim) > LABEL_STRINGS:
             raise ValueError("head cave code reaches the menu label strings")
         entries += menu_label_entries()
+    if slots:
+        if not adl:
+            raise ValueError("menu slots ship with the draw-list head")
+        entries += menu_slot_entries()
     with manifest.open("w") as file:
         file.write(main_manifest.read_text())
         for address, stock, replacement, role, reason in entries:
@@ -183,9 +210,11 @@ def main():
     parser.add_argument("--panel", action="store_true", help="add dashboard, list, detail and editor rendering")
     parser.add_argument("--adl", action="store_true",
                         help="draw-list executor for the Version panel and the home APRS side")
+    parser.add_argument("--menu-slots", action="store_true",
+                        help="head 1.28: three top-MENU label rows named by MAIN (MENU > Modchip)")
     args = parser.parse_args()
     build(args.main_artifact.resolve(), args.main_manifest.resolve(), args.output.resolve(), args.head_trigger,
-          args.panel, args.adl)
+          args.panel, args.adl, args.menu_slots)
 
 
 if __name__ == "__main__":

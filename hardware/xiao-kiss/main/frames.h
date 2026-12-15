@@ -39,10 +39,19 @@ enum {
     LINK_T_CAPS = 0x0C,
     LINK_CAPS_OFFER = 1, LINK_CAPS_ACCEPT = 2, LINK_CAPS_LEN = 7,
     LINK_BRR_SLOW = 159, LINK_BRR_FAST = 9, /* 9600 / 153,600 at PCLK 49.152 MHz */
+    /* XIAO identity for MENU > Modchip (rx7, notes/LINK.md "Modchip menu"):
+     * REQUEST M->X: kind, seq u32 (6 B incl. type), in place of a poll.
+     * REPLY X->M: kind, the same seq, IPv4 address (0.0.0.0 = not joined),
+     * build id 8 B NUL padded (18 B). An older XIAO counts the request as bad
+     * and does not answer; MAIN then shows no identity. */
+    LINK_T_INFO = 0x0D,
+    LINK_INFO_REQUEST = 1, LINK_INFO_REPLY = 2,
+    LINK_INFO_REQUEST_LEN = 6, LINK_INFO_REPLY_LEN = 18,
     LINK_TYPED_MAX = 0x10,
     LINK_RUN_MAX = 48,
     LINK_BLOCK = 0x444, /* MAIN display block mirrored at RAM 0xC94 */
 };
+_Static_assert(LINK_INFO_REPLY == LINK_REPLY, "rx7 accepts an identity reply through its HELLO path");
 struct link_stats {     /* all fields big-endian on the wire */
     uint8_t version;    /* 0 */
     uint8_t flags;      /* bit0: SCI4 currently enabled */

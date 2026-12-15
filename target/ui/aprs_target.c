@@ -12,6 +12,15 @@
 #include "aprs_view.h"
 #include "aprs_adl_build.h"
 #include <stddef.h>
+#ifdef MODCHIP_MENU
+#ifndef APRS_HEAD_PANEL
+#error "MODCHIP_MENU draws its page with the APRS head panel"
+#endif
+#include "modchip.h"
+#include "menu_slots.h"
+#include "../link_companion.h"
+#include "../link_msg.h"
+#endif
 uint8_t aprs_channel, aprs_owner, aprs_dial_owner;
 void aprs_home_badge(char band);
 void aprs_dashboard_input(struct aprs_view_input *);
@@ -532,6 +541,102 @@ static void radio_key(unsigned touch)
     }
 }
 
+#ifdef MODCHIP_MENU
+/* MENU > Modchip (modchip.h, notes/LINK.md "Modchip menu"): its own stock
+ * screen (36, a copy of Version's record) and the link module's companion
+ * block. Front-panel keys here are the only writers of a grant request. */
+static struct modchip_page modchip;          /* private RAM */
+static struct { uint32_t passes, at; uint8_t pressed, shown; } mc;
+static void side_dirty(void);
+static uint32_t heard_now(void);
+#define COMP_AT(f) (LINK_COMP_ADDR + (uint32_t)offsetof(struct link_companion, f))
+#define MSG_AT(f) (LINK_MSG_STATE_ADDR + (uint32_t)offsetof(struct link_msg_state, f))
+static void wr32(uint32_t a, uint32_t v)
+{
+    wr8(a, (uint8_t)(v >> 24)); wr8(a + 1u, (uint8_t)(v >> 16));
+    wr8(a + 2u, (uint8_t)(v >> 8)); wr8(a + 3u, (uint8_t)v);
+}
+static int modchip_screen(void) { return rd16(0x13983u) == MODCHIP_SCREEN && rd8(0xce9u) == 0x1du; }
+/* Trusted only while a module is loaded, the magic matches and it counts. */
+static int comp_live(uint32_t now)
+{
+    uint32_t passes = rd32(COMP_AT(passes));
+    if (!rd32(0x1c00cu) || rd32(LINK_COMP_ADDR) != LINK_COMP_MAGIC) return 0;
+    if (passes != mc.passes) { mc.passes = passes; mc.at = now; return 1; }
+    return now - mc.at < 2000u;
+}
+static void modchip_fill(struct modchip_view *v, uint32_t now)
+{
+    unsigned i;
+    uint32_t age, left;
+    for (i = 0; i < sizeof *v; ++i) ((uint8_t *)v)[i] = 0;
+#ifdef LINK_MSG
+    v->messaging = 1;
+    if (rd32(LINK_MSG_STATE_ADDR) == LINK_MSG_STATE_MAGIC && rd8(MSG_AT(authorized))) {
+        uint32_t until = rd32(MSG_AT(auth_until_ms));
+        if ((int32_t)(until - now) > 0) v->msg_s = (until - now + 999u) / 1000u;
+    }
+#endif
+    if (!comp_live(now)) return;                 /* MODCHIP_NO_MODULE */
+    i = rd8(COMP_AT(link));
+    v->link = i == LINK_COMP_FAST ? MODCHIP_153600 : i == LINK_COMP_SLOW ? MODCHIP_9600 : MODCHIP_QUIET;
+    age = rd32(COMP_AT(peer_age));
+    v->heard = age != LINK_COMP_NEVER;
+    v->heard_s = age / LINK_COMP_PASSES_PER_S;
+    left = rd32(COMP_AT(grant_left));
+    v->grant_s = left ? (left + LINK_COMP_PASSES_PER_S - 1u) / LINK_COMP_PASSES_PER_S : 0u;
+    v->info = rd8(COMP_AT(info)) == 1u;
+    for (i = 0; i < 4u; ++i) v->ip[i] = rd8(COMP_AT(ip) + i);
+    for (i = 0; i < 8u; ++i) {
+        uint8_t c = rd8(COMP_AT(xver) + i);
+        if (c < ' ' || c > '~') break;           /* the XIAO's text, filtered here */
+        v->build[i] = (char)c;
+    }
+}
+static void modchip_ui_page(uint8_t *buf)
+{
+    struct modchip_view v;
+    unsigned previous;
+    modchip_fill(&v, heard_now());
+    if (v.link != MODCHIP_NO_MODULE) wr8(COMP_AT(watch), 1); /* keeps the link polling */
+    modchip_render(&modchip, &v, buf);
+    ui_panel_mark(buf, PANEL_LIST);
+    if (!ui_panel_kind(buf) || !head_has_adl()) return;
+    if (head_has_confirm()) buf[5] |= PANEL_SELECT;
+    previous = rd8(ADL_RAM) == ADL_MAGIC0 ? (unsigned)(rd8(ADL_RAM + 6u) | rd8(ADL_RAM + 7u) << 8) : 0x10000u;
+    (void)adl_panel(buf, ADL_RECORD);
+    mc.shown = 1;
+    if (rd8(ADL_RAM) == ADL_MAGIC0 && (unsigned)(rd8(ADL_RAM + 6u) | rd8(ADL_RAM + 7u) << 8) != previous)
+        side_dirty();
+}
+static void modchip_act(unsigned code)
+{
+    struct modchip_view v;
+    unsigned key = code == 6u ? MODCHIP_UP : code == 7u ? MODCHIP_DOWN : MODCHIP_OK;
+    modchip_fill(&v, heard_now());
+    switch (modchip_key(&modchip, &v, key)) {
+    case MODCHIP_GRANT: wr32(COMP_AT(request), MODCHIP_GRANT_MIN * 60u * LINK_COMP_PASSES_PER_S); break;
+    case MODCHIP_REVOKE: wr32(COMP_AT(request), LINK_COMP_REVOKE); break;
+    case MODCHIP_MSG_ON: wr8(0x1c3f8u, 'M'); break;   /* beacon_run checks TX ownership */
+    case MODCHIP_MSG_OFF: wr8(0x1c3f8u, 'm'); break;
+    default: break;
+    }
+}
+/* After the page: a panel record must not outlive it onto another class-1D screen. */
+static void modchip_tick(void)
+{
+    if (!rd8(0x12046u) && !rd8(0x12047u) && !rd8(0x12048u)) mc.pressed = 0;
+    if (mc.shown && !modchip_screen()) {
+        mc.shown = 0;
+        if (rd16(0x13983u) != 0x56u && rd8(ADL_RAM) == ADL_MAGIC0 && rd8(ADL_RAM + 1u) == ADL_MAGIC1 &&
+            rd8(ADL_RAM + 3u) == ADL_SCREEN_PANEL) {
+            wr8(ADL_RAM, 0);
+            side_dirty();
+        }
+    }
+}
+#endif
+
 uint32_t aprs_ui_action(uint32_t event)
 {
     /* The stock mapper resolves F4 through the current mode-filtered slot
@@ -543,6 +648,18 @@ uint32_t aprs_ui_action(uint32_t event)
     unsigned live_match = rd8(0x12046u) == cls && rd8(0x12047u) == code && rd8(0x12048u) == detail;
     unsigned arrow;
     init();
+#ifdef MODCHIP_MENU
+    /* Our screen: arrows move, OK (touch) or QUICK switches; BACK and MENU stay stock. */
+    if (modchip_screen() && live_match && cls == 0x1du && !detail &&
+        (code == 6u || code == 7u || code == 4u || code == PANEL_CONFIRM_KEY) &&
+        (event == 0x21u || event == 0x22u)) {
+        if (event == 0x21u && !mc.pressed) {
+            mc.pressed = 1;
+            modchip_act(code);
+        }
+        return 0;
+    }
+#endif
     arrow = (code == 6u || code == 7u) &&
         (EDITOR->page <= EDITOR_HEARD || EDITOR->page == EDITOR_CHANNEL || EDITOR->page >= EDITOR_RADAR);
     ctx.home_entry_allowed = (uint8_t)(live_match && !action && (cls == 3 || (cls >= 1 && cls <= 4 && rd8(0xce9u) == cls)) && code == 0x17 && !detail && home_entry());
@@ -872,6 +989,9 @@ void aprs_ui_tick(void)
     const struct aprs_control_context ctx = {0, 0, 0};
     unsigned depth = rd8(0x139d7u);
     init();
+#ifdef MODCHIP_MENU
+    modchip_tick();
+#endif
     if (service_ready()) radio_tick(heard_now());
     heard_tick();
     if (!rd8(0x12046u) && !rd8(0x12047u) && !rd8(0x12048u)) {
@@ -1289,6 +1409,9 @@ static void about_page(uint8_t *buf)
 static void ui_page_body(uint8_t *buf);
 void aprs_ui_page(uint8_t *buf)
 {
+#ifdef MODCHIP_MENU
+    if (modchip_screen()) { modchip_ui_page(buf); return; }
+#endif
     ui_page_body(buf);
 #ifdef APRS_HEAD_PANEL
     if (STATE->magic == APRS_UI_MAGIC && STATE->owned && !STATE->suspended && our_page() &&
@@ -1423,10 +1546,67 @@ static void ui_page_body(uint8_t *buf)
 #define MENU_LIST 0x11068u
 #define MENU_CELLS 0xd24u
 #define APRS_MENU_ROW 1u
+#ifdef MODCHIP_MENU
+/* Slots (menu_slots.h): our own MENU entries, named by text MAIN writes into
+ * the display block. Each opens its own screen. Head 1.28+ only. */
+static const struct { uint16_t screen; uint8_t row; char text[MENU_SLOT_BYTES]; } menu_slots[] = {
+    {MODCHIP_SCREEN, MENU_SLOT_ROW0, "MODCHIP\0\0\0\0\0" "\x01" "Modchip"},
+};
+static int head_has_menu_slots(void)
+{
+    unsigned minor = rd8(0x1203au);
+    return rd16(0x12038u) == 0x3132u && minor >= '8' && minor <= '9' &&
+        rd8(0x1203bu) == '0' && rd16(0x1203cu) == 0x3030u;
+}
+static void wr16(uint32_t a, unsigned v) { wr8(a, (uint8_t)(v >> 8)); wr8(a + 1u, (uint8_t)v); }
+static int slot_item(unsigned i)
+{
+    unsigned k;
+    if (rd8(MENU_LIST + 3u * i) != 1u) return -1;
+    for (k = 0; k < sizeof menu_slots / sizeof menu_slots[0]; ++k)
+        if (rd16(MENU_LIST + 3u * i + 1u) == menu_slots[k].screen) return (int)k;
+    return -1;
+}
+/* An older head has no slot labels: drop our items from the end of the
+ * working list (count BF26, last index BF22, cursor BF1E, first visible BF20). */
+static void menu_slots_hide(unsigned per)
+{
+    unsigned count = rd16(0xbf26u), was = count;
+    while (count > 1u && count <= 100u && slot_item(count - 1u) >= 0) --count;
+    if (count == was) return;
+    wr16(0xbf26u, count);
+    wr16(0xbf22u, count - 1u);
+    if (rd16(0xbf1eu) > count - 1u) wr16(0xbf1eu, count - 1u);
+    if (rd16(0xbf20u) > count - 1u && per) wr16(0xbf20u, (count - 1u) / per * per);
+}
+static void menu_slots_label(unsigned count, unsigned top, unsigned per)
+{
+    unsigned i, k;
+    for (k = 0; k < MENU_SLOT_COUNT; ++k)
+        for (i = 0; i < MENU_SLOT_BYTES; ++i)
+            wr8(0xc94u + MENU_SLOT_OFFSET + k * MENU_SLOT_BYTES + i,
+                k < sizeof menu_slots / sizeof menu_slots[0] ? (uint8_t)menu_slots[k].text[i] : 0u);
+    for (i = top; i < count && i < top + per; ++i) {
+        int s = slot_item(i);
+        uint32_t cell = MENU_CELLS + 4u * (i - top);
+        if (s >= 0 && rd8(cell) == 1u && rd8(cell + 1u) == (uint8_t)(menu_slots[s].screen - 1u) && rd8(cell + 2u) == 0u)
+            wr8(cell + 1u, menu_slots[s].row);
+    }
+    side_dirty();
+}
+#endif
 uint32_t aprs_menu_page(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
-    uint32_t r = STOCK_MENU_PAGE(a, b, c, d);
-    unsigned count = rd16(0xbf26u), top = rd16(0xbf20u), per = rd16(0xbf24u), i;
+    uint32_t r;
+    unsigned count, top, per, i;
+#ifdef MODCHIP_MENU
+    if (!head_has_menu_slots()) menu_slots_hide(rd16(0xbf24u));
+#endif
+    r = STOCK_MENU_PAGE(a, b, c, d);
+    count = rd16(0xbf26u); top = rd16(0xbf20u); per = rd16(0xbf24u);
+#ifdef MODCHIP_MENU
+    if (head_has_menu_slots() && per <= 8u && count <= 100u) menu_slots_label(count, top, per);
+#endif
     if (!head_has_menu_label() || per > 8u || count > 100u) return r;
     for (i = 0; i < count; ++i)
         if (rd8(MENU_LIST + 3u * i) == 1u && rd16(MENU_LIST + 3u * i + 1u) == MENU_ITEM_SCREEN) break;

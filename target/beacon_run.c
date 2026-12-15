@@ -592,15 +592,16 @@ static void key_watch(uint32_t pass)
         clear_fault(pass);
     if (cmd == 'D') retry_armed = 0;
 #ifdef LINK_MSG
-    /* 'M' is local authorization for phone messaging: written only over the
-     * debug cable (tools/link0.py msg-auth), never by the link module or the
-     * phone. It lasts LINK_MSG_AUTH_MS; DISARM, a fault or a restart ends it. */
+    /* 'M' is local authorization for phone messaging: written over the debug
+     * cable (tools/link0.py msg-auth) or by the radio's own MENU > Modchip
+     * page, never by the link module or the phone. It lasts LINK_MSG_AUTH_MS;
+     * 'm' (that page), DISARM, a fault or a restart ends it. */
     if (MSG_STATE->magic != LINK_MSG_STATE_MAGIC) aprs_message_gate_reset(MSG_STATE, pass);
     if (cmd == 'M' && r->phase != BEACON_PHASE_FAULT && tx_owner_valid() && aprs_settings_tx_ok()) {
         MSG_STATE->authorized = 1;
         MSG_STATE->auth_until_ms = pass + LINK_MSG_AUTH_MS;
     }
-    if (cmd == 'D') {
+    if (cmd == 'D' || cmd == 'm') {   /* 'm' ends messaging and leaves AUTO as it is */
         MSG_STATE->authorized = 0;
         if (r->phase == BEACON_PHASE_IDLE) msg_finish(LINK_BOX_FAILED, LINK_MSG_CANCELLED);
     }

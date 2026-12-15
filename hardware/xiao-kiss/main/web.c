@@ -526,6 +526,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     }
 }
 
+/* MENU > Modchip on the radio shows where this page is and what build runs. */
+void web_identity(uint8_t ip[4], const char **build) {
+    esp_netif_ip_info_t info = {0};
+    memset(ip, 0, 4);
+    if (sta && atomic_load(&connected) && esp_netif_get_ip_info(sta, &info) == ESP_OK)
+        memcpy(ip, &info.ip.addr, 4);   /* lwIP keeps it in network order: a.b.c.d */
+    *build = esp_app_get_description()->version;
+}
+
 void web_start(void) {
     lock = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(esp_netif_init());

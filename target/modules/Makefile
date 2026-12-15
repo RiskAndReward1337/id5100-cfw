@@ -124,5 +124,5 @@ $(BUILD)/link1.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../
 $(BUILD)/link3.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
 	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link3.map $< -o $@
 # link4: link3 with DTC transmit at 153,600 (notes/LINK.md "link4"). RAM only.
-$(BUILD)/link4.elf: link0/link0.c link4.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
-	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST -DPARSER_MAX=128 $(filter-out -Wl$(comma)-T$(comma)module.ld,$(LDFLAGS)) -Wl,-T,link4.ld -Wl,-e,_tick -Wl,-Map,$(BUILD)/link4.map $< -o $@
+$(BUILD)/link4.elf: link0/link0.c link4.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../link_companion.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
+	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST -DLINK_COMPANION -DPARSER_MAX=128 $(filter-out -Wl$(comma)-T$(comma)module.ld,$(LDFLAGS)) -Wl,-T,link4.ld -Wl,-e,_tick -Wl,-Map,$(BUILD)/link4.map $< -o $@

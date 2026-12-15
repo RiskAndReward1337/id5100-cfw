@@ -110,12 +110,23 @@ def main():
     assert re.search(r"jmp\s+r14", gate) and "0xfff2e062" in gate and \
         re.search(rf"bra\.a\s+0x{svc['_aprs_menu_page']:x}\b", gate), gate
     listings.append(gate)
-    # MENU > APRS data: top list copy, index record 0 and screen 1's page slot.
+    # MENU > APRS (and MENU > Modchip) data: top list copy, index record 0,
+    # screen 1's page slot and, for Modchip, screen 36's record.
     base = 0xFFF00000
+    modchip = "_modchip_render" in svc
     stock_list = stock[0xFFFBDFA3 - base:0xFFFBDFA3 - base + 66]
-    assert image[0xFFFFAF00 - base:0xFFFFAF00 - base + 69] == stock_list + bytes([1, 0, 0x56])
-    assert image[0xFFFFAF00 - base + 69:0xFFFFB000 - base] == stock[0xFFFFAF00 - base + 69:0xFFFFB000 - base]
-    assert image[0xFFFA8B6C - base:0xFFFA8B74 - base] == bytes([23, 0, 0, 0, 0xff, 0xff, 0xaf, 0])
+    ours = bytes([1, 0, 0x56]) + (bytes([1, 0, 0x24]) if modchip else b"")
+    end = 0xFFFFAF00 - base + 66 + len(ours)
+    assert image[0xFFFFAF00 - base:end] == stock_list + ours
+    assert image[end:0xFFFFB000 - base] == stock[end:0xFFFFB000 - base]
+    assert image[0xFFFA8B6C - base:0xFFFA8B74 - base] == bytes([22 + len(ours) // 3, 0, 0, 0, 0xff, 0xff, 0xaf, 0])
+    version = 0xFFFA5278 - base                    # screen 0x56: the platform's page_entry
+    screen36 = 0xFFFA4FD0 + 8 * 35 - base
+    if modchip:
+        assert image[screen36:screen36 + 4] == image[version:version + 4] != stock[version:version + 4]
+        assert image[screen36 + 4:screen36 + 8] == stock[screen36 + 4:screen36 + 8] == bytes([0x1D, 0, 0, 0])
+    else:
+        assert image[screen36:screen36 + 8] == stock[screen36:screen36 + 8]
     assert image[0xFFFA8B74 - base:0xFFFA8B78 - base] == stock[0xFFFA8B74 - base:0xFFFA8B78 - base]
     assert image[0xFFFA4FD0 - base:0xFFFA4FD4 - base] == (0xfffcdd14).to_bytes(4, "big")
     assert image[0xFFFA4FD4 - base:0xFFFA4FD8 - base] == stock[0xFFFA4FD4 - base:0xFFFA4FD8 - base]
@@ -129,6 +140,7 @@ def main():
                   protected_tail_identical=True, other_images_identical=True, ui_status_revision=revision,
                   scheduler_stock=True, checked_hooks=len(hooks) + int(native_dial),
                   native_dial_hook=native_dial,
+                  modchip_menu=modchip,
                   payload_bytes=len(payload), receiver_ram_bytes=svc["__rx_bss_end"]-0x1e800)
     if "_link_image" in svc:
         built = ROOT / "work/integrated-build/autoload/link4.bin"
