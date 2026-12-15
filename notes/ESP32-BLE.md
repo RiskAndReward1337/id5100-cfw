@@ -57,7 +57,7 @@ BLE. This is an engineering plan. No S3 or radio was connected for this review.
 - The internal SCI4 path passed a short test pattern on CP322.
   An outbound-only frame stream would avoid DTC RX buffering. This needs
   new MAIN or RAM module code, unlike the RTS05 path. Do not assume
-  CP327 can supply the ESP. ACARS already uses DTC in its RAM module.
+  CP327 can supply the ESP.
 
 ## Minimal bridge contract
 

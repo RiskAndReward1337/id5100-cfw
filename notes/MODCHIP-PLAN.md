@@ -70,8 +70,7 @@ The proposed 1E000–1E7FF reservation contains the wired entry utility at
 overlap before integration. Version ABI bounds, loader, updater, linker
 assertions and module checks together. An older host must refuse incompatible
 writes. Quiesce SCI4 before entering the updater and test the return to
-debug. Check RXI4 and TXI4 DTC ownership as well as IRQ enables. A 4 KiB
-module window excludes the existing 5,868-byte ACARS experiment.
+debug. Check RXI4 and TXI4 DTC ownership as well as IRQ enables.
 
 ## Switched power and mechanical design
 

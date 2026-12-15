@@ -169,7 +169,7 @@ int main(void) {
     lspeed_init(&ls);
     for (unsigned i = 0; i < LINK_BLOCK; i++) registers[0xc94 + i] = (uint8_t)(i * 7 + 3);
 
-    /* Someone else (ACARS) owns the DTC: link4 never offers 153,600. */
+    /* Someone else owns the DTC: link4 never offers 153,600. */
     DTCST_ = 1; DTCVBR_ = 0x1c000u;
     remote_grant = 1800u * 1130u;
     for (int i = 0; i < 6; i++) assert(answer() == 1);

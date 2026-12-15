@@ -55,6 +55,4 @@ work/venv/bin/python tools/headsim/head_panel_drill.py <candidate-head.bin> \
 
 Fill a `struct ui_frame` with `ui_dashboard`, `ui_list`, `ui_detail` or
 `ui_editor`, then publish it with `ui_text_page`. The resident RMU1 interface
-delivers the same input events to every module. ACARS (`target/modules/acars`,
-`acarsrx`) is a worked example with a host decoder and laptop feed; see
-[ACARS](../notes/ACARS.md).
+delivers the same input events to every module.

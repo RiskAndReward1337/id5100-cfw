@@ -22,4 +22,3 @@ jobs:
       - run: make -C target/service host-check
       - run: make -C hardware/xiao-kiss host-check
       - run: make -C target host-check
-      - run: make -C target/acars host-check

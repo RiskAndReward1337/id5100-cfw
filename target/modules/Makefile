@@ -22,7 +22,7 @@ APRSRX_DEFS += -DAPRSRX_CAPTURE
 endif
 
 .PHONY: all clean check
-all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUILD)/ui-demo.bin $(BUILD)/update-entry.bin $(BUILD)/acars.bin $(BUILD)/acarsrx.bin $(BUILD)/link4.bin
+all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUILD)/ui-demo.bin $(BUILD)/update-entry.bin $(BUILD)/link4.bin
 
 # keep the .elf: nm/map are how a module's live-pokeable data is located
 .SECONDARY:
@@ -73,7 +73,6 @@ check: all
 	@$(HOSTCC) test_gps.c gps/gps.c -o $(BUILD)/test_gps_rows && echo -n "gps rows: " && $(BUILD)/test_gps_rows
 	@$(HOSTCC) test_aprstx.c -o $(BUILD)/test_aprstx_fsm && $(BUILD)/test_aprstx_fsm
 	@$(HOSTCC) test_hangtest.c -o $(BUILD)/test_hangtest && $(BUILD)/test_hangtest
-	@$(HOSTCC) acars/test_view.c acars/view.c ../ui/layout.c -o $(BUILD)/test_acars_view && $(BUILD)/test_acars_view
 	@cc -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -fsanitize=address,undefined test_aprsrx.c aprsrx/afsk.c -lm -o $(BUILD)/test_aprsrx && $(BUILD)/test_aprsrx
 
 # Utility routines (header-less, at 0x1F800, run with the C command)
@@ -89,15 +88,6 @@ clean:
 $(BUILD)/ui-info.elf: CFLAGS += -DUI_DEMO_INFO_TITLE
 $(BUILD)/ui-demo.elf $(BUILD)/ui-info.elf: ui-demo/radio.c ui-demo/demo.c ui-demo/demo.h ../ui/layout.c ../ui/layout.h ../ui/panel_layout.h ../ui/aprs_head_title.h ../platform/module_ui.h module.ld | $(BUILD)
 	$(CC) $(CFLAGS) -DINTEGRATED_BUILD $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) $(filter %.c,$^) -o $@
-
-# In-radio ACARS experiment (RMOD page + tick, DTC sampler); own linker script
-# pins the DTC vector words. Stop it before unload (tools/acars/inradio.py).
-$(BUILD)/acarsrx.elf: acarsrx/acarsrx.c acarsrx/page.c acarsrx/acarsrx.h acarsrx/acarsrx.ld ../acars/acars.c ../acars/acars.h ../ui/layout.c ../ui/layout.h ../platform/plat.h | $(BUILD)
-	$(CC) $(CFLAGS) -DINTEGRATED_BUILD -nostdlib -Wl,-T,acarsrx/acarsrx.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map,$(BUILD)/acarsrx.map acarsrx/acarsrx.c acarsrx/page.c ../acars/acars.c ../ui/layout.c -o $@
-
-# ACARS page (RMU1): fed over the debug link by tools/acars/acars_push.py.
-$(BUILD)/acars.elf: acars/radio.c acars/view.c acars/view.h ../ui/layout.c ../ui/layout.h ../ui/panel_layout.h ../platform/module_ui.h module.ld | $(BUILD)
-	$(CC) $(CFLAGS) -DINTEGRATED_BUILD $(LDFLAGS) -Wl,-Map,$(BUILD)/acars.map acars/radio.c acars/view.c ../ui/layout.c -o $@
 
 $(BUILD)/update-entry.elf: util/update-entry.c util.ld ../platform/plat.h ../service/runner.h ../beacon_status.h ../settings/runtime.h | $(BUILD)
 	$(CC) $(CFLAGS) -DINTEGRATED_BUILD -nostdlib -Wl,--defsym,UTIL_ORIGIN=0x1e400 -Wl,-T,util.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments $< -o $@

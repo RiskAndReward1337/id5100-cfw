@@ -188,7 +188,7 @@ static void fast_stop(void) { /* TXI4 and the DTC back to the stock state */
     fast.on = 0;
 }
 static int fast_begin(void) {
-    if (!dtc_free()) { /* ACARS or anyone else owns the DTC */
+    if (!dtc_free()) { /* someone else owns the DTC */
         fast.refused++;
         return 0;
     }

@@ -163,17 +163,6 @@ recovery drill after install because the dial hook site changed.
 
 Existing host tests and past RF success do not replace these device checks.
 
-## Side lane: ACARS airband receive
-
-Receive only; no TX authorization involved. [ACARS](ACARS.md)
-
-- [x] Integer decoder and head page, host-tested on synthetic audio.
-- [ ] Demo: laptop decodes radio audio, `tools/acars/push.py` feeds the page.
-- [ ] Confirm bit convention and BCS on real traffic.
-- [x] In-radio RAM module: CMT3 + DTC sampler, decoder, page (host-tested).
-- [x] Bench: DTC sampler runs at 9604/s; AN11 carries no AM audio, so
-      in-radio decoding needs a hardware audio tap. [Result](ACARS.md)
-
 ## E. Platform, after release
 
 1. **APRS side (owner-approved UI, 2026-12-09).** Band B, the right half of

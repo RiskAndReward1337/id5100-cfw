@@ -255,13 +255,13 @@ DTCST = 0x8740C                                # RX610 DTC module start (manual 
 def require_dtc_idle(port: "Port") -> None:
     """Refuse to replace or disable a module while the DTC runs.
 
-    The in-radio ACARS module (target/modules/acarsrx) points the DTC vector
-    table at the module region; swapping the image under a running DTC would
-    have it follow whatever bytes land there. Stock never starts the DTC.
+    A DTC module (link4) points the DTC vector table at the module region;
+    swapping the image under a running DTC would have it follow whatever
+    bytes land there. Stock never starts the DTC.
     """
     if peek(port, DTCST, 1)[0] & 1:
-        raise SystemExit("the DTC is running (in-radio ACARS module?): "
-                         "run `python3 -m tools.acars.inradio stop` first, or power-cycle")
+        raise SystemExit("the DTC is running (a link module?): "
+                         "run `tools/link0.py unload` first, or power-cycle")
 
 
 def upload(port: "Port", image: bytes, at: int) -> None:

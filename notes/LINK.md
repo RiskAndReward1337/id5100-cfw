@@ -424,7 +424,7 @@ has. MAIN returns to 9600 after ~6 s without an accepted reply, then waits
 ~60 s before offering again; an unanswered offer counts as a failure. The
 XIAO returns to 9600 after 1.5 s without a valid frame. A reset or reboot on
 either side therefore converges on 9600. MAIN never offers while the DTC
-runs for anyone else (ACARS). Each switch resends the whole screen.
+runs for anyone else. Each switch resends the whole screen.
 
 **Remote grant (rx6).** Stats `flags` bit1 is set while remote control is
 granted; when the grant ends (expiry or `remote-revoke`) MAIN sends one more
@@ -524,7 +524,7 @@ every later feature a message type instead of a new transport.
 **Transport: SCI4 with the DTC, no CPU interrupts.** The vector table
 (`INTB` `FFFFFB80`) and its 22-byte stubs (`FFFFDF27…`) are in the protected
 `FFFFBF00+` region, and stock has no SCI4 handler to hook. The DTC is
-unused by stock and proven here by ACARS: activation needs no IPR, and with
+unused by stock and proven here (link4, and an earlier DTC sampler module): activation needs no IPR, and with
 IPR 0 a completion never reaches the CPU. RXI4 (vector 231, DTCER at
 `871E7`) uses repeat mode from RDR4 into a 512-byte ring. The foreground tick
 reads the ring position written back to the transfer record. TXI4 (232,
@@ -538,7 +538,7 @@ and BRR 4 gives 307,200. At 153,600 the ring holds 33 ms of input.
 resident RX state uses `1E800–1F7C8`, leaving 56 bytes. DTCVBR must be 4 KB
 aligned, so the link owns DTCVBR `1E000`, with its SCI4 entries at
 `1E39C/1E3A0`. Modules shrink to `1D000–1DFFF`. link0 (2 KB) and kissrx fit.
-A DTC module such as ACARS must register its vectors in the link's table
+Another DTC module must register its vectors in the link's table
 instead of moving DTCVBR. This is a new ABI and needs your decision.
 
 **Framing:** v0 unchanged (SLIP, CRC-16/X-25, types below `0x10`), plus
