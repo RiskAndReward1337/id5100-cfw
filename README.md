@@ -1,41 +1,30 @@
 # ID-5100 CFW
 
+The Icom ID-5100 can beacon its GPS position and decode analog APRS packets
+without an external TNC. This experimental firmware adds APRS on MAIN and
+uses Icom’s existing hardware drivers.
 
-# Human Note
+**[Link4 rx6 setup](docs/SETUP-v0.1.md)** · [Demo](#demo) · [Build](docs/BUILD.md) · [Bench results](notes/STATUS.md)
 
-This is still what I'd consider beta software. I have a nice UI for APRS and send/recv working. I've had it tested on a dummy load and on my shack bench and it worked quite well.
-
-I'm debating about what other features would be nice to open up. I'm thinking some sort of ESP32 based bluetooth chip could open some interesting possibilities?
+On the bench, a three-wire XIAO ESP32-C5 bridge connects the radio to
+APRSdroid and a browser. The browser shows the head screen and accepts
+taps during a timed grant. A PC renders the display using your head 1.27
+image. Reload link4 over the debug cable after each power cycle.
 
 > Back up your codeplug and keep the official updater before you flash. The
 > official updater restored MAIN after an interrupted write on the bench.
 > Recovery for the head (CONTROLLER) still needs a bench test. See the
 > [recovery instructions](docs/INSTALL.md#stock-restore-and-limits).
 
-# And now for our feature presentation...
-
-Native analog APRS for the Icom ID-5100, using Icom's firmware as the driver
-layer and adding our own behavior on MAIN. This is independent experimental
-firmware research, not an Icom product.
-
-The radio beacons its GPS position and decodes received APRS packets without
-an external TNC.
-
-This repository contains original source, patch descriptions, tests and research
-notes. **Bring your own official E8 updater EXE** as the source of stock bytes;
-it is unpacked, never run. Install with the native Linux installer, no Wine.
-No Icom updater, firmware image, raw updater capture or personal radio dump is
-distributed here.
+This independent project distributes source, tests and patch descriptions.
+The Linux build extracts stock bytes from **your official E8 updater EXE**
+without running it. No Icom firmware or updater is included.
 
 ## Companion chip v0.1 (alpha)
 
-A Seeed XIAO ESP32-C5 wired to three MAIN debug pads. MAIN builds come in
-three link paths. Setup, commands, tested scope and open checks are in
-**[SETUP-v0.1](docs/SETUP-v0.1.md)**.
-
 | Path | Survives power cycle | What you get |
 |---|---|---|
-| **link4 rx6 RAM module** (current bench setup) | No: reload over the debug cable | Everything below plus a live head-screen mirror and web touch and keys at 153,600, only while granted over the debug cable. Needs a PC running the renderer with your own head 1.27 image. |
+| **link4 rx6 RAM module** (current bench setup) | No: reload over the debug cable | Adds a browser mirror, taps and keys to the link2 features. The radio link steps up to 153,600 baud during remote control. |
 | **1.85 link2 autoload** | Yes | Received APRS to APRSdroid (BLE KISS) and a Wi-Fi map and heard list at 9600. Opt-in phone messaging. No mirror, no remote input. |
 | **Standalone** | Yes | The radio's own APRS. No XIAO, SCI4 untouched. |
 
@@ -45,11 +34,10 @@ a DC pull and latched an RX fault, and that path is not yet understood
 
 ## Demo
 
-Pixels from the radio, not a camera. `tools/headsim/record.py` reads the
-framebuffer the bridge renders (MAIN's 0x444-byte display block painted
-through the 1.27 head image) at 25 Hz and writes the GIF at 3x: 320x128,
-two colours, timing kept from the recording. Bench radio, MAIN 1.85-E00,
-head 1.27-000.
+The first two clips show MAIN 1.85-E00 and head 1.27-000 on the bench.
+The PC renderer paints MAIN’s display data using the head firmware.
+`tools/headsim/record.py` samples the 320 × 128 framebuffer at 25 Hz
+and scales it 3× for the GIFs.
 
 **APRS on the home screen, Last Heard and station detail**
 
@@ -126,6 +114,12 @@ The native updater uses the stock boot protocol. Physical QUICK entry and
 MAIN recovery have hardware evidence. Independent head recovery and a full
 daily-driver qualification remain open. Preserve the protected boot and
 descriptor ranges and stock EEPROM. [Operator guide](docs/INSTALL.md)
+
+## Original project note (December 2026)
+
+This is still what I'd consider beta software. I have a nice UI for APRS and send/recv working. I've had it tested on a dummy load and on my shack bench and it worked quite well.
+
+I'm debating about what other features would be nice to open up. I'm thinking some sort of ESP32 based bluetooth chip could open some interesting possibilities?
 
 ## License
 
