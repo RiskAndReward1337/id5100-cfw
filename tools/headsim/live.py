@@ -124,7 +124,7 @@ def main() -> int:
     ap.add_argument("--head", type=Path, default=ROOT / "work/releases/aprs-menu-1.66/candidate-head.bin",
                     help="raw head flash image matching the installed head (default: 1.27)")
     ap.add_argument("--config", type=Path, default=ROOT / "hardware/xiao-kiss/main/local_config.h")
-    ap.add_argument("--interval", type=float, default=0.06, help="poll interval in seconds")
+    ap.add_argument("--interval", type=float, default=0.02, help="poll interval in seconds")
     ap.add_argument("--save", type=Path, help="also write each block here (for offline replay)")
     args = ap.parse_args()
     base = f"http://{args.xiao}"

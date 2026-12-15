@@ -41,8 +41,14 @@ rx5 (`03189e7`, sha256 `06663369…`) sets TIE before the TDR write. Live
 fallbacks on MAIN; return path 24 accepted / 0 invalid at 153,600 (first
 evidence for the open-drain XIAO → MAIN direction at speed). A 31 s XIAO
 sample stayed at 153,600 with fallbacks flat, ~44 display commits/s, 0 bad,
-0 wire_lost. Not yet shown: hours of running, APRS traffic, tap-to-paint
-time ([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). The loader now refuses
+0 wire_lost. After ~82 min MAIN showed 251,231 DTC frames, 0 stalls, 0
+fallbacks and 3,588 / 0 invalid on the return path. Web key to paint
+(`tools/tap_latency.py`, MENU open/close, n=10): screen change on the XIAO
+median ~210 ms, renderer paint ~310 ms, plus 0-150 ms for the page's poll.
+XIAO Wi-Fi power save off (`8d10e48`, status `ps` 0) cut HTTP round trips
+from ~83 to ~26 ms; renderer interval 20 ms cut screen-to-paint to ~90 ms.
+Not yet shown: APRS traffic
+([link4](LINK.md#link4-ram--dtc-transmit-at-153600)). The loader now refuses
 remote-auth/revoke unless the installed module matches `--image` byte for
 byte in its read-only sections.
 
