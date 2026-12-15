@@ -58,6 +58,42 @@ Names do not establish safe callbacks or imply MAIN holds the required mode.
 - Exact home labels/action filters and push/pop/input are in APRS-UI; do not
   reuse older assumptions of home class0 or the overlapped D1C legend buffer.
 
+## Framebuffer mode (investigation, static, 2026-12-15)
+
+Goal: anything on the MAIN↔head link can paint raw pixels, bypassing the
+head's renderer. Static disassembly of the E8 head app; nothing run yet.
+
+- **Panel.** 320×128 mono. Framebuffer `20000008`, 5,120 bytes, 16 pages of
+  320 column bytes (one byte = 8 vertical pixels). Controller on FSMC:
+  command `6000FFFF`, data `60010000` (A16 = D/C). Push `08031362`: per
+  page `B1 <page>`, `13 00 00`, `1D`, then 320 data bytes. Init ends with
+  a push and `AF` (display on). `080313C4` sends `81 <v>` (contrast,
+  likely). A full push is 5,120 bus writes, so the panel is not the bottleneck.
+- **Redraw.** Display task loop `080310CE` waits on an event; when
+  `20002B37` is 1 it clears it and calls `080317F8`, which clears the
+  framebuffer, paints by display mode (`2000290C`, `20002B40`; the class
+  renderer `0804C1B6` at `0803193A` for normal screens), then pushes.
+- **Receiver.** USART3 handler `08031FE4`: `FE <off_hi> <off_lo> data FD`
+  (FF-escaped), frame ≤ `0x447`. Control bytes `F0 F1 F2 F8`. Otherwise
+  the offset and end must be below `0x444` (`08032060`), and the data is
+  copied into staging `200020D8`. Publish `08031A32` copies staging to
+  `20001850` when the change marker (`+0x440`) differs.
+- **Link rate.** MAIN SCI1 runs at 76,800 baud ([MAIN-LINK](MAIN-LINK.md)):
+  a full raw frame takes about 0.67 s, so updates must send changed bytes
+  (the offset framing already allows that), be compressed, or run faster.
+- **Space.** Inside the updater's app region (`08004000..08085000`) the only
+  erased run is the cave: 108 bytes left between the title shim end
+  (`08084F7C`) and the menu label strings (`08084FE8`). The 232 KB above
+  `08085000` is erased but the stock updater neither erases nor writes it.
+  Free head SRAM is unproven (app literals reach `20013464` of `20014000`).
+
+Minimal design, unbuilt: hook the receiver's bound check so offsets
+`0x1000..0x23FF` copy into the framebuffer and set a mode flag plus the
+redraw request; hook the display function so that mode skips the clear
+and renderer and only pushes. Needs: how to post the display task's event,
+the exit condition, a size estimate against the 108 bytes, and a simulator
+drill feeding frames through the real receiver.
+
 ## Head boot and recovery
 
 CONTROLLER is STM32F101VF with flash08000000..080BFFFF and SRAM at20000000.

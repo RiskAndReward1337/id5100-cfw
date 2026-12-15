@@ -30,6 +30,7 @@ python3 tools/rx/main_link_map.py --decomp work/rx/M_app.decomp
 |---|---|
 | link | **SCI1**, registers at `0x88248` (`TX_DATA`/`RX_DATA` = P26/P25) |
 | init | `FUN_FFFFC1BB` — `SMR 0x13`, `BRR 0x30`, `SCMR 0xF2`, `SEMR 0x10`, then `SCR 0x30` |
+| running | live read 2026-12-15 (1.88): `SMR 00`, `BRR 4F`, `SCR 70`, `SEMR 10` (8 clocks per bit) = **76,800 baud**, about 7.7 KB/s |
 | RX byte counter | `0x17CBB` |
 | RX buffer | `0x17875` (TX) / `0x17877` (payload) |
 | TX length | `0xD51E` (16-bit) |
