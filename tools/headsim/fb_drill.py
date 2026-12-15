@@ -38,49 +38,23 @@ import build_aprs_head  # noqa: E402
 FB, FB_BYTES, FB_LINK = 0x20000008, 0x1400, 0x1000
 PENDING, REDRAW = 0x20002B36, 0x20002B37
 LCD_CMD, LCD_DATA = 0x6000FFFF, 0x60010000
-FB_CODE = 0x08084F80
-RX_HOOK, RX_STOCK = 0x08032060, bytes.fromhex("40 f2 44 41")
-REDRAW_HOOK, REDRAW_STOCK = 0x08031116, bytes.fromhex("00 f0 6f fb")
-LABEL_STRINGS = 0x08084FE8
 PUBLISH = 0x08031A32
 MARK = 0x43E
 W, H = 320, 128
 
 
-def assemble(directory: Path):
-    """Return (rx hook, redraw hook, code, redraw entry) from head_fb.S."""
-    elf = directory / "head-fb.elf"
-    subprocess.check_call([
-        "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
-        f"-Wl,-Ttext={FB_CODE:#x},--section-start=.fb_rx_hook={RX_HOOK:#x}",
-        f"-Wl,--section-start=.fb_redraw_hook={REDRAW_HOOK:#x},-e,fb_rx",
-        "-Wl,--defsym=stock_push=0x08031362,--defsym=stock_display=0x080317f8",
-        str(ROOT / "target/ui/head_fb.S"), "-o", str(elf)], stderr=subprocess.DEVNULL)
-    parts = []
-    for section in (".fb_rx_hook", ".fb_redraw_hook", ".text"):
-        out = directory / f"{section[1:]}.bin"
-        subprocess.check_call(["arm-none-eabi-objcopy", "-O", "binary", "-j", section, str(elf), str(out)])
-        parts.append(out.read_bytes())
-    symbols = subprocess.check_output(["arm-none-eabi-nm", str(elf)], text=True)
-    entry = next(int(line.split()[0], 16) for line in symbols.splitlines() if line.endswith(" fb_redraw"))
-    return (*parts, entry)
-
-
 def fb_image(stock: bytes, directory: Path):
+    """The draw-list head plus build_aprs_head's framebuffer entries."""
     image = bytearray(adl_image(stock, directory))
-    rx, redraw, code, entry = assemble(directory)
-    if FB_CODE + len(code) > LABEL_STRINGS:
-        raise RuntimeError(f"framebuffer code reaches the label strings ({len(code)} bytes)")
     _hook, shim, _targets = build_aprs_head.assemble(directory, False, True)
-    if build_aprs_head.CAVE + len(shim) > FB_CODE:
-        raise RuntimeError("draw-list shim reaches the framebuffer code")
-    for address, stock_bytes, data in ((RX_HOOK, RX_STOCK, rx), (REDRAW_HOOK, REDRAW_STOCK, redraw),
-                                       (FB_CODE, b"\xff" * len(code), code)):
+    entries = build_aprs_head.fb_entries(directory, shim)
+    for address, stock_bytes, data, _role, _reason in entries:
         offset = address - build_aprs_head.BASE
         if bytes(image[offset:offset + len(data)]) != stock_bytes:
             raise RuntimeError(f"unexpected bytes at {address:#x}")
         image[offset:offset + len(data)] = data
-    return bytes(image), entry, len(code)
+    *_parts, entry = build_aprs_head.assemble_fb(directory)
+    return bytes(image), entry, len(entries[2][2])
 
 
 class Lcd:
@@ -153,8 +127,8 @@ def run(image: bytes, entry: int, out: Path | None):
     staging = bytes(uc.mem_read(STAGING, 0x444))
 
     frame = test_image()
-    for start in range(0, FB_BYTES, 0x400):            # five 1 KiB link frames
-        drill.feed(link_frame(FB_LINK + start, frame[start:start + 0x400]))
+    for start in range(0, FB_BYTES, 320):               # one page per link frame
+        drill.feed(link_frame(FB_LINK + start, frame[start:start + 320]))
     assert bytes(uc.mem_read(FB, FB_BYTES)) == frame, "framebuffer differs from the sent frames"
     assert bytes(uc.mem_read(STAGING, 0x444)) == staging, "framebuffer frames touched staging"
     assert uc.mem_read(PENDING, 1)[0] == 1, "no pending redraw after a framebuffer write"
@@ -198,7 +172,7 @@ def main():
     with TemporaryDirectory() as tmp:
         image, entry, size = fb_image(args.image.read_bytes(), Path(tmp))
     writes = run(image, entry, args.out)
-    print(f"framebuffer mode passed: {size} code bytes, 5,120-byte frame in five link frames, "
+    print(f"framebuffer mode passed: {size} code bytes, 5,120-byte frame in sixteen page frames, "
           f"LCD matched ({writes} data writes), window bounds, stock offsets, publish redraw, stock fallback")
 
 

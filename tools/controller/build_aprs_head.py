@@ -110,12 +110,59 @@ def menu_slot_entries():
     return tuple(entries)
 
 
+# Framebuffer mode (head 1.29, target/ui/head_fb.S, notes/HEAD-UI.md):
+# link offsets 0x1000..0x23FF write the head framebuffer; while MAIN's block
+# ends in "FB" the display task only pushes it. Two hooks plus 88 bytes in
+# the cave after the draw-list shim.
+FB_CODE = 0x08084F80
+FB_RX_HOOK, FB_RX_STOCK = 0x08032060, bytes.fromhex("40 f2 44 41")        # movw r1, #0x444
+FB_REDRAW_HOOK, FB_REDRAW_STOCK = 0x08031116, bytes.fromhex("00 f0 6f fb")  # bl 080317F8
+FB_PUSH, FB_DISPLAY = 0x08031362, 0x080317F8
+
+
+def assemble_fb(directory):
+    """Return (rx hook, redraw hook, code, fb_redraw address) and check the listing."""
+    elf = directory / "head-fb.elf"
+    command("arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
+            f"-Wl,-Ttext={FB_CODE:#x},--section-start=.fb_rx_hook={FB_RX_HOOK:#x}",
+            f"-Wl,--section-start=.fb_redraw_hook={FB_REDRAW_HOOK:#x},-e,fb_rx",
+            f"-Wl,--defsym=stock_push={FB_PUSH:#x},--defsym=stock_display={FB_DISPLAY:#x}",
+            ROOT / "target/ui/head_fb.S", "-o", elf)
+    listing = command("arm-none-eabi-objdump", "-d", elf)
+    (directory / "head-fb.txt").write_text(listing)
+    parts = []
+    for section in (".fb_rx_hook", ".fb_redraw_hook", ".text"):
+        binary = directory / f"head-fb{section.replace('.', '-')}.bin"
+        command("arm-none-eabi-objcopy", "-O", "binary", "-j", section, elf, binary)
+        parts.append(binary.read_bytes())
+    rx, redraw, code = parts
+    symbol = {m[2]: int(m[1], 16) for m in re.finditer(r"^([0-9a-f]+) <(\w+)>:", listing, re.MULTILINE)}
+    if not (len(rx) == len(redraw) == 4 and symbol.get("fb_rx") == FB_CODE and
+            re.search(rf"{FB_RX_HOOK:x}:.*\bbl\s+{FB_CODE:x} <fb_rx>", listing) and
+            re.search(rf"{FB_REDRAW_HOOK:x}:.*\bbl\s+{symbol.get('fb_redraw', 0):x} <fb_redraw>", listing) and
+            re.search(rf"\bb\.w\s+{FB_PUSH:x}\b", listing) and
+            re.search(rf"\bb\.w\s+{FB_DISPLAY:x}\b", listing)):
+        raise ValueError("framebuffer hooks did not assemble as expected")
+    if FB_CODE + len(code) > LABEL_STRINGS:
+        raise ValueError("framebuffer code reaches the menu label strings")
+    return rx, redraw, code, symbol["fb_redraw"]
+
+
+def fb_entries(directory, shim):
+    if CAVE + len(shim) > FB_CODE:
+        raise ValueError("draw-list shim reaches the framebuffer code")
+    rx, redraw, code, _entry = assemble_fb(directory)
+    return ((FB_RX_HOOK, FB_RX_STOCK, rx, "payload", "framebuffer window in the USART3 receiver bound check"),
+            (FB_REDRAW_HOOK, FB_REDRAW_STOCK, redraw, "payload", "display task: push only while the block ends in FB"),
+            (FB_CODE, b"\xff" * len(code), code, "payload", "framebuffer mode code after the draw-list shim"))
+
+
 def extract(path):
     raw, build, official = patcher.load_artifact(path)
     return patcher.extract(raw, build, verify_hashes=official)
 
 
-def build(main_artifact, main_manifest, output, trigger, panel=False, adl=False, slots=False):
+def build(main_artifact, main_manifest, output, trigger, panel=False, adl=False, slots=False, fb=False):
     if main_artifact.resolve() == output.resolve():
         raise ValueError("choose a different path for the combined image")
     if panel and adl:
@@ -148,6 +195,10 @@ def build(main_artifact, main_manifest, output, trigger, panel=False, adl=False,
         if not adl:
             raise ValueError("menu slots ship with the draw-list head")
         entries += menu_slot_entries()
+    if fb:
+        if not adl:
+            raise ValueError("framebuffer mode ships with the draw-list head")
+        entries += fb_entries(output.parent, shim)
     with manifest.open("w") as file:
         file.write(main_manifest.read_text())
         for address, stock, replacement, role, reason in entries:
@@ -212,9 +263,11 @@ def main():
                         help="draw-list executor for the Version panel and the home APRS side")
     parser.add_argument("--menu-slots", action="store_true",
                         help="head 1.28: three top-MENU label rows named by MAIN (MENU > Modchip)")
+    parser.add_argument("--fb", action="store_true",
+                        help="head 1.29: framebuffer mode (link offsets 0x1000..0x23FF, FB marker)")
     args = parser.parse_args()
     build(args.main_artifact.resolve(), args.main_manifest.resolve(), args.output.resolve(), args.head_trigger,
-          args.panel, args.adl, args.menu_slots)
+          args.panel, args.adl, args.menu_slots, args.fb)
 
 
 if __name__ == "__main__":

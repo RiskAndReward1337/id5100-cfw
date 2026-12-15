@@ -22,7 +22,7 @@ APRSRX_DEFS += -DAPRSRX_CAPTURE
 endif
 
 .PHONY: all clean check
-all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUILD)/ui-demo.bin $(BUILD)/update-entry.bin $(BUILD)/link4.bin
+all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUILD)/ui-demo.bin $(BUILD)/update-entry.bin $(BUILD)/link4.bin $(BUILD)/fbtest.bin
 
 # keep the .elf: nm/map are how a module's live-pokeable data is located
 .SECONDARY:
@@ -73,6 +73,7 @@ check: all
 	@$(HOSTCC) test_gps.c gps/gps.c -o $(BUILD)/test_gps_rows && echo -n "gps rows: " && $(BUILD)/test_gps_rows
 	@$(HOSTCC) test_aprstx.c -o $(BUILD)/test_aprstx_fsm && $(BUILD)/test_aprstx_fsm
 	@$(HOSTCC) test_hangtest.c -o $(BUILD)/test_hangtest && $(BUILD)/test_hangtest
+	@$(HOSTCC) -DMODULE_HOST_TEST fbtest/test_fbtest.c fbtest/fbtest.c -o $(BUILD)/test_fbtest && $(BUILD)/test_fbtest
 	@cc -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -fsanitize=address,undefined test_aprsrx.c aprsrx/afsk.c -lm -o $(BUILD)/test_aprsrx && $(BUILD)/test_aprsrx
 
 # Utility routines (header-less, at 0x1F800, run with the C command)
@@ -116,3 +117,7 @@ $(BUILD)/link3.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../
 # link4: link3 with DTC transmit at 153,600 (notes/LINK.md "link4"). RAM only.
 $(BUILD)/link4.elf: link0/link0.c link4.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../link_companion.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
 	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST -DLINK_COMPANION -DPARSER_MAX=128 $(filter-out -Wl$(comma)-T$(comma)module.ld,$(LDFLAGS)) -Wl,-T,link4.ld -Wl,-e,_tick -Wl,-Map,$(BUILD)/link4.map $< -o $@
+
+# Head framebuffer-mode bench test (needs head 1.29): streams a moving frame ~30 s.
+$(BUILD)/fbtest.elf: fbtest/fbtest.c fbtest/fbtest.h ../platform/plat.h module.ld | $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map,$(BUILD)/fbtest.map fbtest/fbtest.c -o $@

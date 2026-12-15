@@ -103,6 +103,27 @@ head's renderer. Static disassembly of the E8 head app; nothing run yet.
   frame with `+5 == 2` makes publish take its full-copy path, which also
   requests the redraw.
 
+Hook review (before the first flash):
+
+- Receiver: `08032060` sits after the `FD` path loaded `r0 = 20001408`
+  (frame bytes), `r2` = bytes received + 1 (stock's data length is
+  `r2 - 3`, and `08032008` already refused `r2 < 2`), `r3` = big-endian
+  offset. Outside the window the hook changes only `r1` (to `0x444`, the
+  value it replaced). Inside it, `r1 = 0` makes stock's `cmp r3, r1; bcs`
+  take the drop path, which resets the count and pops the `r5` it uses.
+  `lr` was saved by the function's own `push`.
+- The receiver runs in the USART3 interrupt (vector `080040DC`, IRQ 39,
+  handler `080320F4`), once per byte, so the copy runs there too. A 320-byte
+  page takes about 55 µs at 36 MHz, under one byte time (130 µs at
+  76,800). Senders use one page per frame; a 1 KiB frame (~180 µs) would
+  rely on the USART's second byte of buffering.
+- Display: `08031116` is the display function's only caller; both
+  targets take no arguments, and the caller uses `r6`/`r8` afterwards, not
+  `r0`/`r1`. The marker halfword `20001C8E` is aligned. Framebuffer mode
+  also skips the display function's mode screens (splash, mode 4/5).
+- MAIN draw lists end before `+0x43E` (peak 205 of 248 op bytes); a draw
+  list must never reach the marker.
+
 Open: MAIN side (a sender for offsets ≥ `0x1000` through `FFF8FAE3`
 while SCI1 is idle, and the `"FB"` marker), the hardware test, and
 throughput: at 76,800 baud a full frame is about 0.67 s before escapes
