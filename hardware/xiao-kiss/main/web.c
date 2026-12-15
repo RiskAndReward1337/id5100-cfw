@@ -208,6 +208,8 @@ static esp_err_t get_status(httpd_req_t *r) {
     const esp_partition_t *run = esp_ota_get_running_partition();
     wifi_ap_record_t ap = {0};
     int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    wifi_ps_type_t ps = WIFI_PS_MIN_MODEM;
+    esp_wifi_get_ps(&ps);
     esp_ota_img_states_t ost = ESP_OTA_IMG_UNDEFINED;
     esp_ota_get_state_partition(run, &ost);
     const char *os = ost == ESP_OTA_IMG_VALID ? "valid" : ost == ESP_OTA_IMG_PENDING_VERIFY ? "pending"
@@ -215,7 +217,7 @@ static esp_err_t get_status(httpd_req_t *r) {
     uint32_t confirmed = atomic_load(&receipt_ms);
     char buf[2048];
     snprintf(buf, sizeof buf,
-             "{\"ota_state\":\"%s\",\"uptime_ms\":%lu,\"frames\":%u,\"ble_subscribed\":%d,\"rssi\":%d,"
+             "{\"ota_state\":\"%s\",\"uptime_ms\":%lu,\"frames\":%u,\"ble_subscribed\":%d,\"rssi\":%d,\"ps\":%d,"
              "\"heap\":%lu,\"partition\":\"%s\",\"version\":\"%s\",\"built\":\"%s %s\","
              "\"idf\":\"%s\",\"ota_ok\":%u,\"ota_fail\":%u,"
              "\"link\":{\"commits\":%lu,\"runs\":%lu,\"bad\":%lu,\"untyped\":%lu,\"head_seq\":%lu,"
@@ -231,7 +233,7 @@ static esp_err_t get_status(httpd_req_t *r) {
              "\"remote\":{\"state\":%u,\"id\":%u,\"last_id\":%u,\"last_result\":%u,\"taps\":%lu,"
              "\"keys\":%lu,\"no_target\":%lu,\"applied\":%lu,\"unauthorized\":%lu,\"busy\":%lu,"
              "\"refused\":%lu,\"expired\":%lu}}",
-             os, (unsigned long)now_ms(), atomic_load(&frames_total), bridge_subscribed(), rssi,
+             os, (unsigned long)now_ms(), atomic_load(&frames_total), bridge_subscribed(), rssi, (int)ps,
              (unsigned long)esp_get_free_heap_size(), run ? run->label : "?", d->version, d->date,
              d->time, d->idf_ver, atomic_load(&ota_ok), atomic_load(&ota_fail),
              (unsigned long)link_view.commits, (unsigned long)link_view.runs, (unsigned long)link_view.bad,
@@ -540,4 +542,9 @@ void web_start(void) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
     ESP_ERROR_CHECK(esp_wifi_start());
+    /* Default modem sleep wakes per beacon: every HTTP round trip waited
+     * 12-56 ms and a remote tap paid that several times. The XIAO runs on
+     * radio power, so stay awake; BLE coexistence may refuse it (status "ps"). */
+    esp_err_t ps = esp_wifi_set_ps(WIFI_PS_NONE);
+    printf("Wi-Fi power save off: %s\n", esp_err_to_name(ps));
 }
