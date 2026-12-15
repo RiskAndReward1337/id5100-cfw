@@ -32,6 +32,12 @@ uint32_t aprs_ui_test_menu_page(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
     (void)b; (void)c; (void)d; ++menu_builds; return a + 1u;
 }
+static unsigned pops;
+void aprs_ui_test_pop(void)
+{
+    ++pops; aprs_ui_test_ram[0x13983] = 0; aprs_ui_test_ram[0x13984] = 1;
+    aprs_ui_test_ram[0xce9] = 6; --aprs_ui_test_ram[0x139d7];
+}
 static char badge_mark;
 void aprs_home_badge(char band) { badge_mark = band; }
 /* The dashboard adapter is the RAM interpreter; the binding test supplies
@@ -782,10 +788,10 @@ static void test_modchip(void)
 
     /* The page, no module loaded. */
     screen(MODCHIP_SCREEN, 2); ram[0xce9] = 0x1d;
-    page[0] = 9; page[1] = 85; page[2] = 0;
+    page[0] = 9; page[1] = MODCHIP_SCREEN - 1; page[2] = 0;  /* stock: 0x23 */
     aprs_ui_page(page);
     assert(page_row(0, "Modchip") && page_row(2, "> Remote control") && page_row(4, "  Link"));
-    assert(ui_panel_kind(page) == PANEL_LIST && ui_panel_action(page) == PANEL_SELECT);
+    assert(page[1] == 85 && ui_panel_kind(page) == PANEL_LIST && ui_panel_action(page) == PANEL_SELECT);
     assert(ram[ADL_RAM] == ADL_MAGIC0 && ram[ADL_RAM + 3] == ADL_SCREEN_PANEL && !ram[COMP(watch)]);
     key(0x1d, PANEL_CONFIRM_KEY); assert(!aprs_ui_action(0x21) && !rd32(COMP(request))); release();
 
@@ -794,7 +800,7 @@ static void test_modchip(void)
     ram[COMP(link)] = LINK_COMP_FAST; w32(COMP(peer_age), 2u * LINK_COMP_PASSES_PER_S);
     ram[COMP(info)] = 1; ram[COMP(ip)] = 10; ram[COMP(ip) + 3] = 7; memcpy(ram + COMP(xver), "abc1234", 8);
     w32(now, 10000);
-    page[0] = 9; page[1] = 85; page[2] = 0;
+    page[0] = 9; page[1] = MODCHIP_SCREEN - 1; page[2] = 0;
     aprs_ui_page(page);
     assert(page_row(4, "  Link             153,600") && page_row(5, "  XIAO            10.0.0.7"));
     assert(page_row(6, "  XIAO build       abc1234") && ram[COMP(watch)] == 1);
@@ -805,7 +811,7 @@ static void test_modchip(void)
     assert(!aprs_ui_action(0x22) && !aprs_ui_action(0x21) && !rd32(COMP(request)));
     release();
     w32(COMP(grant_left), 600u * LINK_COMP_PASSES_PER_S);
-    page[0] = 9; page[1] = 85; page[2] = 0; aprs_ui_page(page);
+    page[0] = 9; page[1] = MODCHIP_SCREEN - 1; page[2] = 0; aprs_ui_page(page);
     assert(page_row(2, "> Remote control    10 min"));
     key(0x1d, 4); assert(!aprs_ui_action(0x21) && rd32(COMP(request)) == LINK_COMP_REVOKE); release();
     /* Down to messages: QUICK authorizes through 'M', then 'm' ends it. */
@@ -815,19 +821,22 @@ static void test_modchip(void)
     w32(LINK_MSG_STATE_ADDR, LINK_MSG_STATE_MAGIC);
     ram[LINK_MSG_STATE_ADDR + offsetof(struct link_msg_state, authorized)] = 1;
     w32(LINK_MSG_STATE_ADDR + offsetof(struct link_msg_state, auth_until_ms), 10000 + 90000);
-    page[0] = 9; page[1] = 85; page[2] = 0; aprs_ui_page(page);
+    page[0] = 9; page[1] = MODCHIP_SCREEN - 1; page[2] = 0; aprs_ui_page(page);
     assert(page_row(3, "> Phone messages     2 min"));
     key(0x1d, PANEL_CONFIRM_KEY); assert(!aprs_ui_action(0x21) && ram[0x1c3f8] == 'm'); release();
-    /* BACK and MENU stay stock. */
-    key(0x1d, 8); assert(aprs_ui_action(0x21) == mapped); release();
-    key(0x1d, 1); assert(aprs_ui_action(0x21) == mapped); release();
     /* A module that stopped counting is gone after two seconds. */
     w32(now, 13000);
-    page[0] = 9; page[1] = 85; page[2] = 0; aprs_ui_page(page);
+    page[0] = 9; page[1] = MODCHIP_SCREEN - 1; page[2] = 0; aprs_ui_page(page);
     assert(page_row(4, "  Link           No module"));
-    /* Leaving for the MENU removes the panel record. */
-    screen(1, 1); ram[0xce9] = 6; aprs_ui_tick();
-    assert(!ram[ADL_RAM]);
+    /* BACK (and MENU) pop to the top MENU from the tick, once per press;
+     * leaving removes the panel record. */
+    key(0x1d, 8); assert(!aprs_ui_action(0x21) && !pops);
+    assert(!aprs_ui_action(0x22)); aprs_ui_tick();
+    assert(pops == 1 && rd16(0x13983) == 1 && ram[0x139d7] == 1 && !ram[ADL_RAM]);
+    aprs_ui_tick(); assert(pops == 1);
+    release();
+    screen(MODCHIP_SCREEN, 2); ram[0xce9] = 0x1d;
+    key(0x1d, 1); assert(!aprs_ui_action(0x21)); release(); assert(pops == 2);
 #undef COMP
 }
 #endif

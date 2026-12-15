@@ -546,7 +546,15 @@ static void radio_key(unsigned touch)
  * screen (36, a copy of Version's record) and the link module's companion
  * block. Front-panel keys here are the only writers of a grant request. */
 static struct modchip_page modchip;          /* private RAM */
-static struct { uint32_t passes, at; uint8_t pressed, shown; } mc;
+static struct { uint32_t passes, at; uint8_t pressed, shown, pop; } mc;
+/* Stock gives free screen 36 no BACK/MENU behavior: we pop it ourselves,
+ * from the tick like the APRS push (FFF54081 pops one stack level). */
+#ifdef APRS_UI_HOST_TEST
+extern void aprs_ui_test_pop(void);
+#define STOCK_POP aprs_ui_test_pop
+#else
+#define STOCK_POP ((void (*)(void))0xfff54081u)
+#endif
 static void side_dirty(void);
 static uint32_t heard_now(void);
 #define COMP_AT(f) (LINK_COMP_ADDR + (uint32_t)offsetof(struct link_companion, f))
@@ -600,6 +608,10 @@ static void modchip_ui_page(uint8_t *buf)
     modchip_fill(&v, heard_now());
     if (v.link != MODCHIP_NO_MODULE) wr8(COMP_AT(watch), 1); /* keeps the link polling */
     modchip_render(&modchip, &v, buf);
+    /* Stock builds screen 36 with Version's builder but names it 0x23 (screen
+     * - 1) in header byte 1. Present it as Version (85): the head then paints
+     * it with the Version painter, where our draw list and OK zone run. */
+    if (buf[0] == 9u && buf[1] == (uint8_t)(MODCHIP_SCREEN - 1u) && !buf[2]) buf[1] = 85u;
     ui_panel_mark(buf, PANEL_LIST);
     if (!ui_panel_kind(buf) || !head_has_adl()) return;
     if (head_has_confirm()) buf[5] |= PANEL_SELECT;
@@ -626,6 +638,10 @@ static void modchip_act(unsigned code)
 static void modchip_tick(void)
 {
     if (!rd8(0x12046u) && !rd8(0x12047u) && !rd8(0x12048u)) mc.pressed = 0;
+    if (mc.pop) {
+        mc.pop = 0;
+        if (modchip_screen() && rd8(0x139d7u) > 1u) STOCK_POP();
+    }
     if (mc.shown && !modchip_screen()) {
         mc.shown = 0;
         if (rd16(0x13983u) != 0x56u && rd8(ADL_RAM) == ADL_MAGIC0 && rd8(ADL_RAM + 1u) == ADL_MAGIC1 &&
@@ -649,13 +665,15 @@ uint32_t aprs_ui_action(uint32_t event)
     unsigned arrow;
     init();
 #ifdef MODCHIP_MENU
-    /* Our screen: arrows move, OK (touch) or QUICK switches; BACK and MENU stay stock. */
+    /* Our screen: arrows move, OK (touch) or QUICK switches; BACK and MENU
+     * return to the top MENU. */
     if (modchip_screen() && live_match && cls == 0x1du && !detail &&
-        (code == 6u || code == 7u || code == 4u || code == PANEL_CONFIRM_KEY) &&
+        (code == 6u || code == 7u || code == 4u || code == PANEL_CONFIRM_KEY || code == 8u || code == 1u) &&
         (event == 0x21u || event == 0x22u)) {
         if (event == 0x21u && !mc.pressed) {
             mc.pressed = 1;
-            modchip_act(code);
+            if (code == 8u || code == 1u) mc.pop = 1;
+            else modchip_act(code);
         }
         return 0;
     }
