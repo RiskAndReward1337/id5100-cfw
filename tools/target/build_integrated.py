@@ -64,9 +64,10 @@ def menu_patches(image: bytes, menu_entry: int, page_entry: int | None = None):
     free = PAGE_TABLE + 8 * (MODCHIP_SCREEN - 1)
     if at(free, 8) != FREE_SCREEN_RECORD:
         raise SystemExit(f"screen 36 page record is not the free stock one: {at(free, 8).hex(' ')}")
+    # Only the handler word changes; the class byte is already Version's (1D).
     return patches + (
-        (free, FREE_SCREEN_RECORD, page_entry.to_bytes(4, "big") + FREE_SCREEN_RECORD[4:], "handler-vector",
-         "screen 36 (free) -> gated platform page_entry, class 1D like Version: MENU > Modchip"),
+        (free, FREE_SCREEN_RECORD[:4], page_entry.to_bytes(4, "big"), "handler-vector",
+         "screen 36 (free, class 1D like Version) -> gated platform page_entry: MENU > Modchip"),
     )
 
 
