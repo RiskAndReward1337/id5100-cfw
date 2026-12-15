@@ -4,6 +4,21 @@ This is the authority for the current checkpoint. README summarizes it;
 ROADMAP contains work order; OVERVIEW contains technical contracts. Build-
 specific notes retain historical receipts and must not override this page.
 
+**link4 rx6 live, 2026-12-15.** rx5 was reloaded after the power cycle
+(rebuilt from `03189e7`, hash matched `06663369…`), then replaced by rx6
+(`d47e98b`, link4.bin sha256 `b5b40bf7…`, 5,072 bytes) with the XIAO on the
+same commit by OTA (ota_1, valid). rx6 reports the remote grant as stats
+bit1, sends one stats frame when it ends, and polls every ~50 ms at 153,600
+(measured 19 polls/s). A live 1-minute `remote-auth --minutes 1` cleared the
+XIAO's `remote.granted` after 64 s, then the link went quiet and fell back to
+9600 as designed. Health: 23,658 DTC frames, 0 stalls, 0 fallbacks, 0
+wire_lost, return 559 / 0 / 0. Tap latency did not improve: n=20 MENU
+open/close, applied median 241 ms, screen 259 ms, painted 375 ms (rx5: screen
+~210 ms, n=10). Times spread evenly over ~110-300 ms, so the wait is after
+MAIN applies the press (stock key handling or the result path), not the poll.
+The debug cable dropped replies twice (one recovered, one `no reply`); a
+retry worked.
+
 **Rendered demo captures, 2026-12-14.** `tools/headsim/record.py` records
 the page's framebuffer (320x128, 1-bit) instead of filming the LCD:
 `notes/assets/aprs-side.gif` is a fresh 18 s capture of the APRS side, Last

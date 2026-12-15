@@ -416,6 +416,16 @@ XIAO returns to 9600 after 1.5 s without a valid frame. A reset or reboot on
 either side therefore converges on 9600. MAIN never offers while the DTC
 runs for anyone else (ACARS). Each switch resends the whole screen.
 
+**Remote grant (rx6).** Stats `flags` bit1 is set while remote control is
+granted; when the grant ends (expiry or `remote-revoke`) MAIN sends one more
+stats frame with it clear, then quiet mode stops. The XIAO reports
+`remote.granted` and the page says "remote control expired" only after it
+saw a grant, so older modules (never bit1) show nothing. Remote polls run
+every 57 passes (~50 ms) at 153,600 and never while a reply is arriving;
+25 ms would replace the challenge before the XIAO's ~31 ms modelled
+turnaround (`test_fast.c`). `remote-auth --minutes N` (1..240) sets the
+length in passes (~1130/s), so it is approximate.
+
 **Display.** No shadow: a 32-bit Fletcher-style sum per 48-byte chunk (23
 chunks, 92 bytes). A changed chunk goes out whole; the background refresh
 repairs a sum collision.
