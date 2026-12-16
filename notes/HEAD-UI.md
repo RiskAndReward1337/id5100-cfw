@@ -408,8 +408,8 @@ that is the only radio write:
   gate refuses go through `record.py`'s two-byte head event write
   (`--press`) over RTS05; keep exactly one serial owner and check `fuser`.
 - **State.** Read `tools/combined.py status` (version, disarmed, faults,
-  APRS owner/channel) before and after each step through the debug link,
-  read-only. Never use writing update/probe paths.
+  APRS owner/channel) before and after each step through the debug link; that
+  status read is read-only. Never use writing update/probe paths.
 - **Scope and stop conditions.** Start disarmed, APRS off, idle channel.
   The live matrix checks only the installed head version (identity cannot be
   spoofed on hardware); the host matrix keeps the spoofed identities. Stop
