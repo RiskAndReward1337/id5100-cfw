@@ -389,3 +389,29 @@ draws text (rect height unused). The 1-bit framebuffer at `20000008` is
 16 pages of 320 columns. The simulator needs flash aliased at address 0
 (`home_drill.py`).
 
+
+## Live UI scenarios (Tier 3 design, not run)
+
+The simulated suite (`tests/test_ui_e2e.py`) already supplies the screen
+reader and scenario list. A live run would use it against the radio without
+transmitting:
+
+- **Display.** Run `tools/headsim/live.py --xiao <xiao>` with the head image
+  matching the installed head. It renders MAIN's display block through the
+  head image and serves `/api/head/fb`. `record.py`'s `Xiao.fb()` reads the
+  same endpoint; pass the 5,120 bytes to `tools/headsim/screen.py` and reuse
+  the panel/home/menu/radar assertions.
+- **Input.** Drive keys and taps through the XIAO endpoints (`/api/touch`,
+  `/api/key`) as `record.py --clip` does. Stock touch zones that the module
+  gate refuses go through `record.py`'s two-byte head event write
+  (`--press`) over RTS05; keep exactly one serial owner and check `fuser`.
+- **State.** Read `tools/combined.py status` (version, disarmed, faults,
+  APRS owner/channel) before and after each step through the debug link,
+  read-only. Never use writing update/probe paths.
+- **Scope and stop conditions.** Start disarmed, APRS off, idle channel.
+  The live matrix checks only the installed head version (identity cannot be
+  spoofed on hardware); the host matrix keeps the spoofed identities. Stop
+  immediately on any armed bit, command byte, fault or voice/TX indication.
+  AUTO/BEACON scenarios inspect rendered labels and focus rings only; do not
+  press QUICK/OK on those buttons, arm AUTO, press BEACON or alter radio
+  settings. Raw captures and screenshots stay private under `work/`.

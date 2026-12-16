@@ -51,8 +51,55 @@ work/venv/bin/python tools/headsim/head_panel_drill.py <candidate-head.bin> \
     work/demo-list.wire work/demo-list.pbm
 ```
 
+## Simulated UI end-to-end tests
+
+The UI suite runs MAIN's host-buildable UI code against the real head image
+in Unicorn and asserts on decoded pixels, so the head startup identity gates,
+the draw-list executor and the panel/editor pages are exercised together.
+
+```sh
+work/venv/bin/python -m unittest tests.test_ui_e2e -v
+```
+
+It skips cleanly when `cc`, Unicorn (the `work/venv` environment) or the
+private head image `work/plan191/release/candidate-head.bin` is absent. The
+head image supplies the stock font tables at test time; no glyph bitmaps are
+committed. `tools/headsim/screen.py` is the Tier 1 screen reader: decode text
+at any `(x, y, font)` from a 320x128 framebuffer, plus structured readers for
+panel list/detail/editor pages, main-page buttons and focus rings, dual-watch
+home sides/soft keys, the stock top MENU and the radar page.
+
+Tier 2 (`tools/headsim/main_ui.py` + `main_ui_engine.c`) compiles
+`target/ui/aprs_target.c` with `APRS_UI_HOST_TEST` into a shared library and
+drives it through ctypes. Fixtures live in the fake 128 KB RAM; keys, dials,
+ticks, `aprs_ui_page` and top-MENU page builds run the same code as the radio.
+The resulting display block is published through `tools/headsim/live.py`'s
+`Renderer` and read back with `screen.py`. Scenarios cover the head identity
+matrix (1.21/1.25/1.26/1.27/1.28/1.30/1.31 and a malformed identity), the APRS
+home side on A and B, channel cycling, Last Heard/list/detail, Radar, MENU >
+APRS settings edit/cancel/Apply and stock distance units, MENU > Modchip with
+and without a connected XIAO, and the AUTO/BEACON button states/focus. They
+assert rendered text, inverted focus rows and button state; the TX command
+byte is checked to remain clear and no transmit path is executed.
+
+To add a scenario, add a method to `SimulatedE2ETests`: reset the fixture
+(`MainUI.reset` / `open_view` / `open_from_menu` / `open_modchip`), drive
+`key`/`action`/`release`/`tick`/`dial_*`, call `page()`, render `ui.block()`
+with `render_screen()` and assert on `panel()`, `text()`, `buttons()`, `home()`,
+`radar()` or `menu()`. Prefer decoded-screen assertions over new RAM-offset
+assertions; host state accessors exist only for checks the screen cannot show.
+
 ## Writing a module
 
 Fill a `struct ui_frame` with `ui_dashboard`, `ui_list`, `ui_detail` or
 `ui_editor`, then publish it with `ui_text_page`. The resident RMU1 interface
 delivers the same input events to every module.
+
+## What the UI toolkit should own
+
+The simulated suite reads several independent layout implementations
+(`adl_panel`, `adl_main`, `adl_home`, `radar_page`, stock top MENU/fonts).
+The toolkit should own one set of page/list/detail/editor/button primitives
+and geometry shared by MAIN and the head painters, a single focus/inversion
+contract, and the head-side screen-reader seam so refactors keep their pixel
+assertions instead of duplicating these rules per page.

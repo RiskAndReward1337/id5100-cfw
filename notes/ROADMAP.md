@@ -57,15 +57,22 @@ Future: the resident link v1 with XIAO-driven pages
 Goal: end-to-end tests that cover nearly all of the UI, and a reusable UI
 toolkit on top of the same pieces.
 
-- [ ] E2E UI tests driven through the head simulator and renderer
-      (`tools/headsim/`, `record.py`'s framebuffer reader as the "screen
-      reader"), with `uiprobe` traces for the MAIN side. Seed scenarios from
-      the old bench checklists: dial ownership on A and B, entry/exit
-      restoration, Last Heard, Radar, MENU > APRS, MENU > Modchip, Back paths.
-- [ ] Assertions on rendered screens (text, inverted focus row, buttons)
+- [x] Simulated E2E UI tests through the head image and renderer
+      (`tools/headsim/screen.py` decodes the head fonts; `tests/test_ui_e2e.py`
+      drives the host-built MAIN UI): head identity matrix, APRS side on A and
+      B with channel cycling and restoration, Last Heard/list/detail, Radar,
+      MENU > APRS edit/cancel/Apply and units, MENU > Modchip with and without
+      a peer, AUTO/BEACON render/focus and Back paths. Skips without the head
+      image, Unicorn or a host compiler.
+- [ ] Optional `uiprobe` traces for MAIN-side input evidence and a live,
+      read-only Tier 3 run through the XIAO (design in [HEAD-UI](HEAD-UI.md)).
+- [x] Assertions on rendered screens (text, inverted focus row, buttons)
       rather than RAM offsets, so they survive refactors.
 - [ ] A shared UI toolkit (lists, panels, buttons, editors) for MAIN pages,
-      extracted from `target/ui/` once the E2E suite guards it.
+      extracted from `target/ui/` once the E2E suite guards it. The suite
+      shows it must own one set of geometry/layout primitives shared with the
+      draw-list/head painters, one focus/inversion contract, and the screen
+      reader seam.
 
 ## 3. Desk work (no radio)
 
