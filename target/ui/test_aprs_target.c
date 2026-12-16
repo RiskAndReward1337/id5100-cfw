@@ -695,12 +695,24 @@ static void test_side(void)
     assert(rec[0] == 0x5a && rec[ADL_SIZE - 1] == 0x5a);
     screen(0, 0); memset(rec, 0, ADL_SIZE); w32(now, 5000); aprs_ui_tick();
     assert(rec[0] == 'A' && side_state.event == ADL_EVENT_NONE);
-    /* Leaving home for a menu/page keeps the last valid home list (no stock
-     * VFO flash on the way out or back); a panel list belongs to aprs_ui_page. */
+    /* Leaving home for a non-home class keeps the last valid home list (the
+     * head only runs ADL_SCREEN_HOME on classes 1-4 + dual-watch), so there is
+     * no stock VFO frame on the way out or back. A panel record belongs to
+     * aprs_ui_page. */
+    aprs_ui_test_ram[0xce9] = 6;                     /* stock MENU class */
     aprs_ui_test_ram[0x12423] = 0;
     screen(0x21, 0); w32(now, 5500); aprs_ui_tick();
     assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && !side_state.shown &&
            !(aprs_ui_test_ram[0x12423] & 1));
+    /* In the gap (class 3 with dual-watch, but nonzero screen id) the head
+     * would paint the home record while MAIN is not refreshing it: clear. */
+    aprs_ui_test_ram[0xce9] = 3;
+    aprs_ui_test_ram[0x12423] = 0;
+    screen(0x21, 0); w32(now, 5600); aprs_ui_tick();
+    assert(rec[0] == 0 && !side_state.shown && (aprs_ui_test_ram[0x12423] & 1));
+    aprs_ui_test_ram[0x12423] = 0;
+    screen(0, 0); w32(now, 5700); aprs_ui_tick();
+    assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
     rec[0] = 'A'; rec[3] = ADL_SCREEN_PANEL; w32(now, 6000); aprs_ui_tick();
     assert(rec[0] == 'A');
     screen(0, 0); w32(now, 6500); aprs_ui_tick();

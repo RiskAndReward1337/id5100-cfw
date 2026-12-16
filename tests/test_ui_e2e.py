@@ -432,6 +432,30 @@ class SimulatedE2ETests(unittest.TestCase):
                 self.assertFalse(home.side(0).present)
                 self.assertFalse(home.side(1).present)
 
+    def test_home_side_survives_menu_without_vfo_frame(self):
+        ui = self.ui
+        ui.reset()
+        ui.set_head(b"130000")
+        ui.set_clock(10000, 0, 0, 0)
+        ui.enter_side(0)
+        self.assertTrue(self.screen().home().side(0).present)
+
+        # MENU is class 06 / screen 1; the head cannot paint the home record.
+        ui.lib.eui_screen(1, 0, 0x06)
+        ui.menu_page()
+        ui.tick()
+        eq_text(self, self.screen().menu().title, "MENU")
+
+        # First home block after the stock pop: the retained home record is
+        # already valid, before side_tick composes a fresh one.
+        ui.lib.eui_screen(0, 0, 0x03)
+        self.assertEqual(ui.block()[0x340:0x344], b"AD\x01\xf0")
+        side = self.screen().home().side(0)
+        self.assertTrue(side.present)
+        self.assertTrue(side.status.startswith("APRS 1 144.390"))
+        ui.tick()
+        self.assertTrue(self.screen().home().side(0).present)
+
     def test_last_heard_detail_radar_and_back_paths(self):
         ui = self.ui
         ui.open_view(b"130000")

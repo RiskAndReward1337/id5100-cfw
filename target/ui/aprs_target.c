@@ -855,15 +855,21 @@ static void heard_tick(void)
     EDITOR->heard_count=(uint8_t)HEARD->count;
 }
 
+/* Mirrors the head's home gate (head_adl.c adl_home_paint): the home painter
+ * runs ADL_SCREEN_HOME for classes 1-4 whenever dual-watch is set. side_home()
+ * is the stricter MAIN condition, also requiring screen id 0 and depth 0. */
+static int head_paints_home(void)
+{
+    unsigned cls = rd8(0xce9u);
+    return cls >= 1 && cls <= 4 && (rd8(0xc94u + 0x68u) & 0x40u);
+}
 /* Dual-watch home with the selected APRS profile tuned. Only here is
  * the draw-list region ours to write (stock home never reads it). */
 static int side_home(void)
 {
-    unsigned cls = rd8(0xce9u);
     /* The head draws the home list for classes 1-4 whenever dual-watch is
      * set, so MAIN refreshes it for the same screens, overlays included. */
-    return rd16(0x13983u) == 0 && cls >= 1 && cls <= 4 && (rd8(0xc94u + 0x68u) & 0x40u) &&
-        !rd8(0x139d7u);
+    return rd16(0x13983u) == 0 && head_paints_home() && !rd8(0x139d7u);
 }
 static int side_tuned(unsigned band)
 {
@@ -893,10 +899,14 @@ static void side_tick(void)
     unsigned band = tune.band, i, crc, previous;
     uint32_t now = heard_now();
     if (!side_home()) {
-        /* Keep the last valid home draw list while a menu, page or panel sits
-         * over home: the head only executes it on a home class, and returning
-         * home then paints the side immediately instead of exposing stock VFO
-         * until the next record is composed. APRS-off still clears it below. */
+        /* Retain the home record across non-home classes (MENU 06, Version/
+         * About 1D, INFORMATION 05), where the head will not paint it, so
+         * returning home paints the side immediately instead of stock VFO.
+         * Where the head does paint classes 1-4 + dual-watch (a nonzero screen
+         * id/depth gap) MAIN is not refreshing it; clear it instead of leaving
+         * frozen ages. */
+        if (rd8(ADL_RAM + 3u) == ADL_SCREEN_HOME && head_paints_home())
+            side_clear();
         side_state.shown = 0;
         return;
     }
