@@ -69,21 +69,21 @@ static unsigned screen_below(void)
  * the Version screen straight from the top MENU (screen 1) means it. */
 #define MENU_ITEM_SCREEN 0x56u
 #define MENU_FROM_TOP(s) ((s)->reserved[0])
+/* The head's startup identity at 12038 is six ASCII digits: major '1', a
+ * two-digit minor, then the 000 regional suffix ("127000" = 1.27-000,
+ * "130000" = 1.30-000). */
+static int head_at_least(unsigned minor_min)
+{
+    unsigned tens = rd8(0x12039u), ones = rd8(0x1203au);
+    if (rd8(0x12038u) != '1' || tens < '0' || tens > '9' || ones < '0' || ones > '9' ||
+        rd8(0x1203bu) != '0' || rd16(0x1203cu) != 0x3030u) return 0;
+    return (tens - '0') * 10u + (ones - '0') >= minor_min;
+}
 /* Head 1.26+ executes the APRS draw list. Older heads would leave the side
  * invisible while MAIN still claimed taps on that half, so both wait for it. */
 /* Head 1.27+ carries the APRS label in menu label row 1. */
-static int head_has_menu_label(void)
-{
-    unsigned minor = rd8(0x1203au);
-    return rd16(0x12038u) == 0x3132u && minor >= '7' && minor <= '9' &&
-        rd8(0x1203bu) == '0' && rd16(0x1203cu) == 0x3030u;
-}
-static int head_has_adl(void)
-{
-    unsigned minor = rd8(0x1203au);
-    return rd16(0x12038u) == 0x3132u && minor >= '6' && minor <= '9' &&
-        rd8(0x1203bu) == '0' && rd16(0x1203cu) == 0x3030u;
-}
+static int head_has_menu_label(void) { return head_at_least(27u); }
+static int head_has_adl(void) { return head_at_least(26u); }
 
 #ifdef APRS_HEAD_PANEL
 static const uint8_t aprs_panel_kinds[] = {
@@ -102,14 +102,9 @@ static const uint8_t aprs_panel_actions[sizeof aprs_panel_kinds] = {
     [EDITOR_DETAILS] = PANEL_NO_ACTION, [EDITOR_RADAR] = PANEL_NO_ACTION, [EDITOR_CHANNEL] = PANEL_NO_ACTION
 };
 
-static int head_has_confirm(void)
-{
-    /* Startup identity supplied by the head over the controller link: "125000"
-     * is 1.25-000, the first head with the confirmation key. Accept 1.25-1.29. */
-    unsigned minor = rd8(0x1203au);
-    return rd16(0x12038u) == 0x3132u && minor >= '5' && minor <= '9' &&
-        rd8(0x1203bu) == '0' && rd16(0x1203cu) == 0x3030u;
-}
+/* Startup identity supplied by the head over the controller link: "125000"
+ * is 1.25-000, the first head with the confirmation key. */
+static int head_has_confirm(void) { return head_at_least(25u); }
 
 static unsigned displayed_panel_action(void)
 {
@@ -1570,12 +1565,7 @@ static void ui_page_body(uint8_t *buf)
 static const struct { uint16_t screen; uint8_t row; char text[MENU_SLOT_BYTES]; } menu_slots[] = {
     {MODCHIP_SCREEN, MENU_SLOT_ROW0, "MODCHIP\0\0\0\0\0" "\x01" "Modchip"},
 };
-static int head_has_menu_slots(void)
-{
-    unsigned minor = rd8(0x1203au);
-    return rd16(0x12038u) == 0x3132u && minor >= '8' && minor <= '9' &&
-        rd8(0x1203bu) == '0' && rd16(0x1203cu) == 0x3030u;
-}
+static int head_has_menu_slots(void) { return head_at_least(28u); }
 static void wr16(uint32_t a, unsigned v) { wr8(a, (uint8_t)(v >> 8)); wr8(a + 1u, (uint8_t)v); }
 static int slot_item(unsigned i)
 {

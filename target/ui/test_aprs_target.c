@@ -754,6 +754,32 @@ static void test_menu(void)
     aprs_ui_page(ram + 0xd1c);
     key(0x1d, 1); assert(!aprs_ui_action(0x21) && EDITOR->page == EDITOR_SETTINGS); release();
 }
+/* Head identity gates: six ASCII digits, major 1, two-digit minor, 000.
+ * Head 1.30 ("130000") must pass every gate; a single-digit minor check
+ * rejected it and made 1.30 draw as an old head. */
+static void test_head_versions(void)
+{
+    uint8_t *ram = aprs_ui_test_ram;
+    reset();
+    memcpy(ram + 0x12038, "121000", 6);
+    assert(!head_has_confirm() && !head_has_adl() && !head_has_menu_label());
+    memcpy(ram + 0x12038, "125000", 6);
+    assert(head_has_confirm() && !head_has_adl() && !head_has_menu_label());
+    memcpy(ram + 0x12038, "126000", 6);
+    assert(head_has_confirm() && head_has_adl() && !head_has_menu_label());
+    memcpy(ram + 0x12038, "127000", 6);
+    assert(head_has_confirm() && head_has_adl() && head_has_menu_label());
+    memcpy(ram + 0x12038, "130000", 6);
+    assert(head_has_confirm() && head_has_adl() && head_has_menu_label());
+    memcpy(ram + 0x12038, "131000", 6);
+    assert(head_has_confirm() && head_has_adl() && head_has_menu_label());
+    memcpy(ram + 0x12038, "130001", 6);          /* wrong regional suffix */
+    assert(!head_has_confirm() && !head_has_adl() && !head_has_menu_label());
+    memcpy(ram + 0x12038, "13a000", 6);          /* not a digit */
+    assert(!head_has_confirm() && !head_has_adl() && !head_has_menu_label());
+    memcpy(ram + 0x12038, "030000", 6);          /* wrong major */
+    assert(!head_has_confirm() && !head_has_adl() && !head_has_menu_label());
+}
 #ifdef MODCHIP_MENU
 /* MENU > Modchip: slot labels in the top MENU, its own screen, and the
  * companion block (grant/revoke requests) plus 'M'/'m' for messaging. */
@@ -780,6 +806,14 @@ static void test_modchip(void)
     assert(!memcmp(ram + 0xc94 + MENU_SLOT_OFFSET + MENU_SLOT_TEXT + 1, "Modchip", 8));
     for (i = MENU_SLOT_BYTES; i < MENU_SLOT_COUNT * MENU_SLOT_BYTES; ++i)
         assert(!ram[0xc94 + MENU_SLOT_OFFSET + i]);                          /* unused slots empty */
+    /* Head 1.30 keeps the slots: the version gate must not reject 130000. */
+    memcpy(ram + 0x12038, "130000", 6);
+    ram[0xd24 + 21] = 0x55; ram[0xd24 + 25] = MODCHIP_SCREEN - 1;
+    memset(ram + 0xc94 + MENU_SLOT_OFFSET, 0, MENU_SLOT_COUNT * MENU_SLOT_BYTES);
+    (void)aprs_menu_page(1, 0, 0, 0);
+    assert(head_has_menu_slots());
+    assert(ram[0xd24 + 21] == 1 && ram[0xd24 + 25] == MENU_SLOT_ROW0);
+    assert(!memcmp(ram + 0xc94 + MENU_SLOT_OFFSET, "MODCHIP", 8));
     /* A 1.27 head has no slot labels: the item leaves the end of the list. */
     memcpy(ram + 0x12038, "127000", 6);
     (void)aprs_menu_page(1, 0, 0, 0);
@@ -1069,6 +1103,7 @@ int main(void)
     test_radar_channels();
     test_monitor();
     test_side();
+    test_head_versions();
     test_menu();
     puts("APRS target UI: deferred stock navigation, displayed explicit commands, key consumption, "
          "repeats, stock-overlay suspension/resume at exact depth and leave guards passed");

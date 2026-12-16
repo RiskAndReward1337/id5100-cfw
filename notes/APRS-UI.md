@@ -232,8 +232,12 @@ Touch: on the APRS half, the stock head sends class 3/4 with codes
 (`tools/headsim/home_drill.py --touch`). MAIN claims those press and hold
 events on the focused half and opens Last Heard. A warning or lack of
 focus leaves the touch to stock. The side
-and the claim both require head 1.26+ (`12[6-9]000` at `12038`); with an
-older head home stays fully stock. Top chips and soft keys stay stock.
+and the claim both require head 1.26+; with an older head home stays fully
+stock. Top chips and soft keys stay stock. The head startup identity at
+`12038` is six ASCII digits — major `1`, two-digit minor, then `000`
+(`126000` is 1.26-000, `130000` is 1.30-000); the gates parse the minor
+numerically. The single-digit form rejected 1.30 and disabled the draw
+list, panel keys and MENU labels on it.
 
 Fonts with full ASCII: 8 (16 px proportional, callsign), 5 (12 px, distance),
 12 (6 px fixed body). Fonts 1, 2, 6 and 7 lack `- . :` and lowercase.
