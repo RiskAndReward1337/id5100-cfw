@@ -89,6 +89,15 @@ static void voice_priority_test(void)
         assert(!APRS_STATE->active && !receiving && !beacon_run_releases);
         assert(beacon_run_requests == requests);
         assert(beacon_run_cleanups == (phase == BEACON_PHASE_REQUEST ? 0u : 1u));
+        /* Mic still owns stock TX after the switch opens, then bounces. */
+        TX_PATH_STATE = 0x80;
+        for (unsigned i=0; i<3; ++i) {
+            MMIO8(0x11d3b) = i==1;
+            now += 10;
+            aprs_service_step(&service);
+            assert(r->phase == BEACON_PHASE_RELEASE && !r->fault && !receiving);
+            assert(beacon_run_requests == requests && beacon_run_releases == (i==2 ? 2u : 1u));
+        }
         MMIO8(0x11d3b) = 0; TX_PATH_STATE = 0; aprs_service_step(&service);
         assert(r->phase == BEACON_PHASE_IDLE && receiving && r->armed && !r->fault);
         assert(r->next_slot == now + 1000u);

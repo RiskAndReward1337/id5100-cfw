@@ -30,6 +30,24 @@ no receipts recorded here.
 
 ## Evidence log (newest first)
 
+### 2026-12-15: Truck standalone MAIN 1.90-E00 candidate, offline only
+
+Last documented truck pair 1.68 / 1.27. Keep head 1.27. Private package
+`work/releases/truck-1.90/platform-integrated-1.90.exe` SHA-256
+`5102800a0bfa17ffcd98bb24ba337a568dbaf0c9880cf1158d8845008adac669`.
+Source `3f8698a`, RX GCC 15.2.0 / binutils 2.44, persistent settings,
+head panel, native dial, default channels, reused 122 labels and 716
+regional entries from 1.88. No link or Modchip menu. 1.89 was a local
+comparison without the lists. Platform, modules, service and UI checks
+passed with leak detection disabled under ptrace. Python 333 (30 skipped)
+and wire 12 (1 skipped) passed. Audit passed six hooks, UI rev 4, stock
+scheduler, unchanged protected tail and other images. Simulated 1.68 /
+1.01 / 1.27 / 1.14 selected MAIN only, zero protected blocks.
+
+Owner reported a reboot during voice PTT with AUTO on. Host PTT interruption
+and delayed stock release passed. Cause unknown. Live identity, installation,
+readback, disarmed status, QUICK probe, A/B restore and RF remain unverified.
+
 ### 2026-12-15: MAIN 1.88 (Modchip page fixes)
 
 1.87 on hardware: the Modchip page had no OK button (stock writes `0x23`
