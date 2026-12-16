@@ -210,8 +210,10 @@ else leaves the stock screen. Two lists exist:
 - **Home** (`ADL_SCREEN_HOME`): written each 250 ms while home is dual-watch
   (class 3/4, `+0x68` bit 6, no overlay, depth 0), the service is up and the
   APRS session is active. It covers that side's
-  half (A: x 0–158, B: x 160–319) between y 19 and 107. On exit MAIN clears
-  the home list. The panel owns the region while visible.
+  half (A: x 0–158, B: x 160–319) between y 19 and 107. The list is retained
+  across temporary non-home screens (menus, pages) so returning home paints the
+  side immediately instead of exposing stock VFO for a frame; MAIN clears it
+  when the APRS side stops. The panel owns the region while visible.
 - **Panel** (`ADL_SCREEN_PANEL`): our tagged Version page. Editor and detail
   pages reproduce the 1.25 head painter pixel for pixel; lists use five 17 px
   rows (1.63), the main page adds its buttons (1.64) and About is its own

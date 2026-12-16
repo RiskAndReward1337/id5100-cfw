@@ -695,15 +695,28 @@ static void test_side(void)
     assert(rec[0] == 0x5a && rec[ADL_SIZE - 1] == 0x5a);
     screen(0, 0); memset(rec, 0, ADL_SIZE); w32(now, 5000); aprs_ui_tick();
     assert(rec[0] == 'A' && side_state.event == ADL_EVENT_NONE);
-    /* Stock rebuilds no longer clear +0x340 (patched), so leaving home clears
-     * our home list; a panel list is left to aprs_ui_page. */
+    /* Leaving home for a menu/page keeps the last valid home list (no stock
+     * VFO flash on the way out or back); a panel list belongs to aprs_ui_page. */
     aprs_ui_test_ram[0x12423] = 0;
     screen(0x21, 0); w32(now, 5500); aprs_ui_tick();
-    assert(rec[0] == 0 && !side_state.shown && (aprs_ui_test_ram[0x12423] & 1));
+    assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && !side_state.shown &&
+           !(aprs_ui_test_ram[0x12423] & 1));
     rec[0] = 'A'; rec[3] = ADL_SCREEN_PANEL; w32(now, 6000); aprs_ui_tick();
     assert(rec[0] == 'A');
     screen(0, 0); w32(now, 6500); aprs_ui_tick();
     assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
+    /* Turning the APRS side off (service gone here) clears the retained list. */
+    {
+        uint32_t cookie = rd32(0x1c3f0u);
+        w32(0x1c3f0u, 0);
+        aprs_ui_test_ram[0x12423] = 0;
+        w32(now, 6800); aprs_ui_tick();
+        assert(rec[0] == 0 && !side_state.shown && (aprs_ui_test_ram[0x12423] & 1));
+        w32(0x1c3f0u, cookie);
+        aprs_ui_test_ram[0x12423] = 0;
+        w32(now, 6900); aprs_ui_tick();
+        assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
+    }
     test_side_events();
 }
 

@@ -893,10 +893,10 @@ static void side_tick(void)
     unsigned band = tune.band, i, crc, previous;
     uint32_t now = heard_now();
     if (!side_home()) {
-        /* The patched stock rebuild no longer clears block +0x340, so a home
-         * list left behind would show under overlays with frozen ages. A
-         * panel record belongs to aprs_ui_page. */
-        if (rd8(ADL_RAM + 3u) == ADL_SCREEN_HOME) side_clear();
+        /* Keep the last valid home draw list while a menu, page or panel sits
+         * over home: the head only executes it on a home class, and returning
+         * home then paints the side immediately instead of exposing stock VFO
+         * until the next record is composed. APRS-off still clears it below. */
         side_state.shown = 0;
         return;
     }
