@@ -51,24 +51,30 @@ qualification.
 
 ## Demo
 
-The PC renderer paints MAIN's display data using the head firmware.
-`tools/headsim/record.py` samples the 320 × 128 framebuffer at 25 Hz and
-scales it 3× for the GIFs.
+Pixels from the radio, not a camera. The PC renderer paints MAIN's display
+data through the head firmware; `tools/headsim/record.py` samples the
+320 × 128 framebuffer at 25 Hz and scales it 3× for the GIFs. The bridge
+page clip also clicks the page itself while a clip drives the radio.
 
 **APRS on the home screen, Last Heard and station detail**
 
 ![APRS side, Last Heard and station detail](notes/assets/aprs-side.gif)
 
-**The bridge's own page: live map, heard list and the mirrored head**
+**The bridge's own page: live map, heard list, raw log and mirrored head**
 
 ![XIAO web page with live map, heard list and mirrored head](notes/assets/xiao-page.gif)
 
-**Station settings under MENU > APRS** and **Version and About** are camera
-captures of the LCD and can now be re-recorded through the renderer.
+**Station settings under MENU > APRS**
 
 ![MENU > APRS and station settings](notes/assets/aprs-menu.gif)
 
+**Version and About**
+
 ![Version page and About](notes/assets/aprs-about.gif)
+
+**MENU > Modchip: remote control, phone messages and the link**
+
+![MENU > Modchip page](notes/assets/modchip.gif)
 
 ## Start here
 

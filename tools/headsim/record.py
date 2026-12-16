@@ -18,6 +18,12 @@ must be running for `--tap` and any clip.
     python3 tools/headsim/record.py --xiao <xiao-address> --key menu
     python3 tools/headsim/record.py --xiao <xiao-address> --press 1d:08
     python3 tools/headsim/record.py --xiao <xiao-address> --clip aprs-side --out notes/assets/aprs-side.gif
+    python3 tools/headsim/record.py --xiao <xiao-address> --clip aprs-menu --out notes/assets/aprs-menu.gif
+    python3 tools/headsim/record.py --xiao <xiao-address> --clip aprs-about --out notes/assets/aprs-about.gif
+    python3 tools/headsim/record.py --xiao <xiao-address> --clip modchip --out notes/assets/modchip.gif
+    python3 tools/headsim/record.py --xiao <xiao-address> --page --page-demo bridge \
+        --page-clip bridge-head --frames 61 --interval 0.3 --settle 5 \
+        --out notes/assets/xiao-page.gif
 
 `--tap` and `--key` go through the XIAO and the module's own input gate. `--press`
 writes the head's event pair (MAIN `0x12046/47`) directly over the RTS05 cable
@@ -77,9 +83,77 @@ CLIPS: dict[str, list[tuple[str, object]]] = {
         ("press", (0x1D, 0x04, 200)),
         ("hold", 2.6),
         ("press", (0x1D, 0x08, 200)),
-        ("hold", 1.6),
+        ("hold", 1.8),
         ("press", (0x1D, 0x08, 200)),
         ("hold", 1.8),
+    ],
+    # Home -> MENU -> APRS settings -> every row down to Cancel edits -> MENU -> Home.
+    "aprs-menu": [
+        ("hold", 1.0),
+        ("key", "menu"),
+        ("hold", 1.8),
+        ("tap", (175, 56)),
+        ("hold", 2.8),
+        *[step for _ in range(14)
+          for step in (("press", (0x1D, 0x07, 150)), ("hold", 0.38))],
+        ("hold", 1.4),
+        ("press", (0x1D, 0x08, 180)),
+        ("hold", 2.4),
+        ("tap", (300, 116)),
+        ("hold", 2.0),
+    ],
+    # Home -> MENU -> Others -> Information -> Version (the About painter).
+    "aprs-about": [
+        ("hold", 1.0),
+        ("key", "menu"),
+        ("hold", 1.8),
+        ("tap", (175, 29)),
+        ("hold", 2.4),
+        ("tap", (100, 29)),
+        ("hold", 2.4),
+        ("tap", (100, 65)),
+        ("hold", 3.2),
+    ],
+    # Page recording companion: drives the head without a web tap, so the
+    # mirror does not depend on the browser and the renderer can lag safely.
+    "bridge-head": [
+        ("hold", 2.0),
+        ("press", (0x03, 0x0D, 180)),     # touch the APRS half -> Last Heard
+        ("hold", 2.5),
+        ("press", (0x1D, 0x07, 200)),
+        ("hold", 0.8),
+        ("press", (0x1D, 0x07, 200)),
+        ("hold", 1.6),
+        ("guard", (8, 25, 190, 34)),
+        ("press", (0x1D, 0x04, 200)),
+        ("hold", 2.6),
+        ("press", (0x1D, 0x08, 200)),
+        ("hold", 1.8),
+        ("press", (0x1D, 0x08, 200)),
+        ("hold", 2.0),
+    ],
+    # Starts on MENU > Modchip: focus the rows and return without pressing OK
+    # (the OK touch zone would grant or revoke).
+    "modchip": [
+        ("hold", 1.2),
+        ("guard", (8, 25, 190, 34)),
+        ("press", (0x1D, 0x07, 180)),
+        ("hold", 2.0),
+        ("press", (0x1D, 0x06, 180)),
+        ("hold", 2.2),
+    ],
+}
+
+# Browser actions for the live page recording: (seconds after first frame,
+# action, argument). "canvas" clicks the page's mirrored head at head-screen
+# pixels the way a finger does (the page's own handler posts /api/touch);
+# "row" clicks a heard-list row with a position to zoom the map; "key" clicks
+# one of the page's hard-key buttons.
+PAGE_CLIPS: dict[str, list[tuple[float, str, object]]] = {
+    "bridge": [
+        (1.5, "row", 0),                # heard list -> map zoom to that station
+        (11.0, "tab", "raw"),           # heard list -> raw TNC2 log
+        (14.0, "tab", "sta"),           # back to the heard list
     ],
 }
 
@@ -352,17 +426,51 @@ def run_clip(xiao: Xiao, name: str, out: Path, scale: int, settle: float,
           f"{info['bytes'] / 1024:.0f} KiB ({len(cap.frames)} captured)")
 
 
+def page_action(cdp: "CDP", kind: str, arg: object) -> object:
+    """Click the page itself through CDP, as the page's own event handlers do."""
+    if kind == "canvas":
+        x, y = arg
+        expr = (
+            "(()=>{const l=document.getElementById('lcd'),b=l.getBoundingClientRect();"
+            "l.dispatchEvent(new MouseEvent('click',{clientX:b.left+"
+            f"{x}*b.width/320,clientY:b.top+{y}*b.height/128,bubbles:true}}));"
+            f"return [Math.round(b.left+{x}*b.width/320),Math.round(b.top+{y}*b.height/128)];}})()"
+        )
+    elif kind == "key":
+        if arg not in ("menu", "home", "dr", "quick"):
+            raise SystemExit(f"unknown page key {arg!r}")
+        expr = (
+            f"(()=>{{const b=document.querySelector('.keys button[data-k=\"{arg}\"]');"
+            "if(!b) return 'missing'; b.click(); return 'ok';})()"
+        )
+    elif kind == "row":
+        index = int(arg)
+        expr = (
+            "(()=>{const rows=[...document.querySelectorAll('#list .row[data-n]')];"
+            f"const r=rows[{index}]; if(!r) return null; r.click(); return r.dataset.n;}})()"
+        )
+    elif kind == "tab":
+        if arg not in ("sta", "raw"):
+            raise SystemExit(f"unknown page tab {arg!r}")
+        expr = f"(()=>{{document.getElementById('t{arg.capitalize()}').click(); return 'ok';}})()"
+    else:
+        raise SystemExit(f"unknown page action {kind!r}")
+    result = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+    return result.get("result", {}).get("value")
+
+
 def page(xiao: Xiao, out: Path, chrome: str | None, view: tuple[int, int],
          crop: tuple[int, int, int, int] | None, frames: int, interval: float,
          settle: float, colors: int, profile: Path, clip: str | None = None,
-         dev: str = "/dev/ttyUSB0") -> None:
+         dev: str = "/dev/ttyUSB0", page_demo: str | None = None) -> None:
     """Record the XIAO web page itself: one browser, CDP screenshots, one GIF.
 
     Chrome is driven over `--remote-debugging-pipe` (no websocket client), so a
     clip is a single page instance: the heard list keeps its stored history and
     the map tiles are not reloaded between frames. With `clip`, the radio is
     driven through that clip while the page is captured, so the mirrored head
-    and the heard list move in the recording.
+    and the heard list move in the recording. With `page_demo`, the recorded
+    page is clicked instead: canvas taps, heard-list rows and hard-key buttons.
     """
     exe = chrome or find_chrome()
     if not exe:
@@ -384,12 +492,22 @@ def page(xiao: Xiao, out: Path, chrome: str | None, view: tuple[int, int],
         worker = threading.Thread(target=drive, daemon=True) if clip else None
         if worker:
             worker.start()
+        actions = list(PAGE_CLIPS.get(page_demo, [])) if page_demo else []
+        t0 = time.monotonic()
         for i in range(frames):
+            target = t0 + i * interval
+            while actions and actions[0][0] <= i * interval:
+                when, kind, arg = actions.pop(0)
+                wait = t0 + when - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                print(f"page action {kind} {arg} -> {page_action(cdp, kind, arg)}", flush=True)
+            wait = target - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
             png = cdp.call("Page.captureScreenshot", {"format": "png"}, timeout=30)["data"]
             shots.append(Image.open(io.BytesIO(base64.b64decode(png))).convert("RGB"))
             print(f"page frame {i + 1}/{frames}", flush=True)
-            if i + 1 < frames:
-                time.sleep(interval)
         if worker:
             worker.join(timeout=60)
             if failure:
@@ -526,6 +644,8 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=10, help="--page screenshots (default 10)")
     ap.add_argument("--interval", type=float, default=1.0, help="seconds between --page frames")
     ap.add_argument("--page-clip", choices=sorted(CLIPS) or None, help="drive a clip during --page")
+    ap.add_argument("--page-demo", choices=sorted(PAGE_CLIPS) or None,
+                    help="click the recorded page itself during --page")
     ap.add_argument("--colors", type=int, default=128, help="--page GIF palette size")
     args = ap.parse_args()
 
@@ -538,7 +658,7 @@ def main() -> int:
         crop = tuple(int(v) for v in args.crop.split(",")) if args.crop else None
         page(xiao, args.out or Path("work/capture/xiao-page.gif"), args.chrome, view, crop,
              args.frames, args.interval, args.settle, args.colors,
-             Path("work/capture/xiao-page-profile"), args.page_clip, args.dev)
+             Path("work/capture/xiao-page-profile"), args.page_clip, args.dev, args.page_demo)
     if args.shot:
         shot(xiao, args.shot, args.scale, args.settle)
     if args.tap:

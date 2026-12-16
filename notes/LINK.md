@@ -43,26 +43,27 @@ Rendering stays off the XIAO. `tools/headsim/live.py` polls
 `/api/head?since=SEQ`, publishes the block through the real head image under
 Unicorn (about 40 ms), and posts the 5,120-byte framebuffer to `/api/head/fb`.
 The web page draws that buffer. The renderer needs the private head image
-matching the installed head (1.27 by default).
+matching the installed head (pass `--head`; the default is a packed 1.27
+image).
 
 `tools/headsim/record.py` reads that same endpoint at 25 Hz and writes a GIF
-with the recorded timing (`--clip aprs-side`), drives the radio with
-taps/keys through the XIAO and head event presses over RTS05 (`--press`), and
-captures the web page itself over Chrome's `--remote-debugging-pipe`
-(`--page`, optionally `--page-clip`). Taps resolve through the head image's
-touch decoder, so the renderer must be running.
+with the recorded timing (`--clip aprs-side|aprs-menu|aprs-about|modchip`),
+drives the radio with taps/keys through the XIAO and head event presses over
+RTS05 (`--press`), and captures the web page itself over Chrome's
+`--remote-debugging-pipe` (`--page`, optionally `--page-clip`). Taps resolve
+through the head image's touch decoder, so the renderer must be running.
+`--page-demo bridge` clicks the recorded page (heard-list map zoom, Raw and
+Heard tabs); `--page-clip bridge-head` drives the radio through the same
+recording without a web tap.
 
-**Coverage limit.** The mirror paints dual-watch home (class `03`/`04`), the
-APRS panel and detail pages and the tagged text pages. MAIN's stock menu
-screens (block class `06`) fault the painter under emulation: 148k
-instructions run, then `UC_ERR_INSN_INVALID` at `0x08042DD0` after the item
-loop's `cmp.w fp, #1` branch, at any seeding of `VISIBLE+4`/`+0x440`, with or
-without a fresh framebuffer. `live.py` recreates the emulator, skips the
-block and reposts nothing, so the page holds its last frame and
-`/api/head/fb` stops advancing. The same block mirrored byte-for-byte (0
-differences against MAIN `0xC94`), so the stall is the painter, not the
-link. Menu, Version and About recordings are camera captures until a class
-`06` paint was validated.
+**Coverage.** `live.py` renders through `LiveDrill`, a `HomeDrill` without
+the display-read `UC_HOOK_MEM_READ`: under Unicorn 2.1.4 that hook dropped
+Thumb IT state and faulted the stock class `06` MENU painter at `0x08042DD0`.
+Without it the mirror paints dual-watch home (class `03`/`04`), the APRS
+panels, stock MENU class `06`, INFORMATION class `05`, Modchip and
+Version/About class `1D`. All demo GIFs under `notes/assets/` are rendered
+this way; no camera captures remain. `--clip modchip` expects the Modchip
+page on screen; the other clips start from the APRS-side Home screen.
 
 ## Priorities and budget
 
