@@ -61,17 +61,24 @@ the draw-list executor and the panel/editor pages are exercised together.
 work/venv/bin/python -m unittest tests.test_ui_e2e -v
 ```
 
-It skips cleanly when `cc`, Unicorn (the `work/venv` environment) or the
-private head image `work/plan191/release/candidate-head.bin` is absent. The
-head image supplies the stock font tables at test time; no glyph bitmaps are
-committed. `tools/headsim/screen.py` is the Tier 1 screen reader: decode text
-at any `(x, y, font)` from a 320x128 framebuffer, plus structured readers for
-panel list/detail/editor pages, main-page buttons and focus rings, dual-watch
-home sides/soft keys, the stock top MENU and the radar page.
+It skips cleanly when `cc`, Unicorn (the `work/venv` environment), the
+extracted stock head `extracted/5100_fu_release_e8.exe` or the Arm GNU tools
+are absent. At test setup it builds a head 1.30 image
+(`--adl --menu-slots --fb`) with `tools/controller/build_aprs_head.py` into
+`work/ui-e2e/`; set `ID5100_HEAD_IMAGE=<candidate-head.bin>` to use an
+existing image instead. The head image supplies the stock font tables at test
+time; no glyph bitmaps are committed. `tools/headsim/screen.py` is the Tier 1
+screen reader: decode text at any `(x, y, font)` from a 320x128 framebuffer,
+plus structured readers for panel list/detail/editor pages, main-page buttons
+and focus rings, dual-watch home sides/soft keys, the stock top MENU and the
+radar page.
 
 Tier 2 (`tools/headsim/main_ui.py` + `main_ui_engine.c`) compiles
-`target/ui/aprs_target.c` with `APRS_UI_HOST_TEST` into a shared library and
-drives it through ctypes. Fixtures live in the fake 128 KB RAM; keys, dials,
+`target/ui/aprs_target.c` with `APRS_UI_HOST_TEST` into a fresh temporary
+shared library on every run (and `adl_preview` likewise), so edits to any
+included `.c`/header always rebuild; a harness test checks that an included
+`aprs_target.c` edit changes the built library. Fixtures live in the fake
+128 KB RAM; keys, dials,
 ticks, `aprs_ui_page` and top-MENU page builds run the same code as the radio.
 The resulting display block is published through `tools/headsim/live.py`'s
 `Renderer` and read back with `screen.py`. Scenarios cover the head identity

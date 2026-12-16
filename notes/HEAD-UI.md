@@ -394,7 +394,9 @@ draws text (rect height unused). The 1-bit framebuffer at `20000008` is
 
 The simulated suite (`tests/test_ui_e2e.py`) already supplies the screen
 reader and scenario list. A live run would use it against the radio without
-transmitting:
+transmitting, changing settings or writing flash. The run does write input
+events to the radio (XIAO keys/taps or the two-byte head event `--press`);
+that is the only radio write:
 
 - **Display.** Run `tools/headsim/live.py --xiao <xiao>` with the head image
   matching the installed head. It renders MAIN's display block through the

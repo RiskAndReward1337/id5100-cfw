@@ -62,10 +62,12 @@ toolkit on top of the same pieces.
       drives the host-built MAIN UI): head identity matrix, APRS side on A and
       B with channel cycling and restoration, Last Heard/list/detail, Radar,
       MENU > APRS edit/cancel/Apply and units, MENU > Modchip with and without
-      a peer, AUTO/BEACON render/focus and Back paths. Skips without the head
-      image, Unicorn or a host compiler.
-- [ ] Optional `uiprobe` traces for MAIN-side input evidence and a live,
-      read-only Tier 3 run through the XIAO (design in [HEAD-UI](HEAD-UI.md)).
+      a peer, AUTO/BEACON render/focus and Back paths. Builds the head image
+      from the extracted stock head at test setup (or uses ID5100_HEAD_IMAGE);
+      skips without that input, Arm tools, Unicorn or a host compiler.
+- [ ] Optional `uiprobe` traces for MAIN-side input evidence and a live
+      Tier 3 run through the XIAO (input events only, no TX/settings/flash;
+      design in [HEAD-UI](HEAD-UI.md)).
 - [x] Assertions on rendered screens (text, inverted focus row, buttons)
       rather than RAM offsets, so they survive refactors.
 - [ ] A shared UI toolkit (lists, panels, buttons, editors) for MAIN pages,
