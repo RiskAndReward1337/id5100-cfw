@@ -1,19 +1,18 @@
 #ifndef FBTEST_H
 #define FBTEST_H
 #include <stdint.h>
+#include "../../ui/fbz.h"
 
-#define FB_W 320u
+#define FB_W FBZ_W
 #define FB_H 128u
-#define FB_BYTES (FB_W * FB_H / 8u)     /* 5,120: 16 pages x 320 column bytes */
-#define FB_LINK 0x1000u                 /* head_fb.S window */
-#define FB_CHUNK 320u                   /* one page per frame: head copies it in its USART ISR */
-#define FB_MARK_OFFSET 0x43eu           /* "FB" in the display block */
-#define FB_RUN_PASSES (30u * 1130u)     /* ~30 s of service passes */
+#define FB_BYTES FBZ_BYTES
+#define FB_RUN_PASSES (30u * 1130u)     /* service passes: ~1 min at the measured ~560/s */
 
 enum { FB_IDLE = 0, FB_STREAM = 1, FB_DONE = 2 };
 
-struct fbtest {                         /* read live with dbg.py peek */
-    uint32_t passes, sent, frames, next;
+struct fbtest {                         /* read live with dbg.py peek: big-endian words */
+    uint32_t passes, sent, updates, wire;   /* frames, whole screens shown, frame bytes */
+    uint32_t wait_busy, wait_dirty;     /* sends held: transfer in flight / stock pending */
     uint8_t state;
 };
 extern struct fbtest fbtest;

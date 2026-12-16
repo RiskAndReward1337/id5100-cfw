@@ -27,7 +27,10 @@ $(BUILD)/test_aprs_editor: test_aprs_editor.c aprs_editor.c aprs_editor.h aprs_g
 	$(HOSTCC) $(CFLAGS) test_aprs_editor.c aprs_editor.c aprs_geo.c ../settings/preferences.c ../aprs_packet.c -o $@
 $(BUILD)/test_modchip: test_modchip.c modchip.c modchip.h aprs_adl_build.c aprs_adl_build.h aprs_adl.h panel_layout.h | $(BUILD)
 	$(HOSTCC) $(CFLAGS) test_modchip.c modchip.c aprs_adl_build.c -o $@
-check: $(BUILD)/test_modchip $(BUILD)/test_aprs_target_modchip $(BUILD)/test_aprs_adl $(BUILD)/test_aprs_editor $(BUILD)/test_aprs_view $(BUILD)/test_dashboard $(BUILD)/test_uiprobe $(BUILD)/test_homebadge $(BUILD)/test_aprs_controls $(BUILD)/test_aprsnav $(BUILD)/test_aprs_target $(BUILD)/test_aprs_screen
+$(BUILD)/test_fbz: test_fbz.c fbz.c fbz.h | $(BUILD)
+	$(HOSTCC) $(CFLAGS) test_fbz.c fbz.c -o $@
+check: $(BUILD)/test_fbz $(BUILD)/test_modchip $(BUILD)/test_aprs_target_modchip $(BUILD)/test_aprs_adl $(BUILD)/test_aprs_editor $(BUILD)/test_aprs_view $(BUILD)/test_dashboard $(BUILD)/test_uiprobe $(BUILD)/test_homebadge $(BUILD)/test_aprs_controls $(BUILD)/test_aprsnav $(BUILD)/test_aprs_target $(BUILD)/test_aprs_screen
+	$(BUILD)/test_fbz
 	$(BUILD)/test_modchip
 	$(BUILD)/test_aprs_adl
 	$(BUILD)/test_aprs_editor

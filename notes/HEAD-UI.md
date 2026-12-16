@@ -132,9 +132,24 @@ link that carries ~24. The service ran at about 560 passes/s, not the
 assumed 1,130. The owner saw it as slow and jittery: each page triggers
 its own redraw, so frames roll in page by page.
 
-Next: redraw only when a frame's last page lands (head); count why the
-sender waits (busy link, stock pending, dirty block); send only changed
-pages; then a faster link.
+**FBZ, head 1.30 (bench, 2026-12-15):** frames carry tokens instead of raw
+pages: `00..7F` skip t+1 bytes, `80..BF` t-7F literals, `C0..FC` fill
+t-BF bytes (never FD..FF, so no link escapes). The head redraws only when
+a frame's output reaches the framebuffer end, so updates show whole. The
+marker is now one byte, 0xFB at block +0x43F. The decoder (`head_fb.S`)
+is 120 bytes at `08084F7E`. The menu label strings moved to `08084FFA`
+and now share one string. Encoder: `target/ui/fbz.c` (host test
+`test_fbz`). It bounds each frame's decode to 1,300 head instructions,
+matching 1.29's proven page copy inside the USART3 ISR. `fb_drill.py`
+runs it against the real decoder: worst frame 1,296.
+
+Bench run with `fbtest` (an auto-played Pong rally): about 54 wire bytes
+and 1 frame per update, about 6 updates/s, no tearing; the owner saw it
+working. Over 12 s the ready frame waited on a transfer in flight in
+64% of the service passes (wait_busy), while we used about 350 B/s of
+the link's ~7,700. Stock traffic holds the link. Next: find what stock
+sends and hold it off while the marker is set; then head key input for
+real Pong.
 
 Open: MAIN side (a sender for offsets ≥ `0x1000` through `FFF8FAE3`
 while SCI1 is idle, and the `"FB"` marker), the hardware test, and

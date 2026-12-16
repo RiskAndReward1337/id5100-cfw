@@ -9,7 +9,7 @@ specific notes retain historical receipts and must not override this page.
 | Item | State | Evidence |
 |---|---|---|
 | MAIN | **1.88-E00** (`f1a19ee8…`, from `19ac710`), companion profile with MENU > Modchip, rx7 at boot; disarmed, TX/RX fault 0, sampled readback matched; Modchip page owner-checked on the radio | 2026-12-15 below |
-| Head | **1.29-000** (menu slots + framebuffer mode), `update_head.py` by remote entry from `251c07c`; identity read back 1.29-000; framebuffer test frame seen on the head | [HEAD-UI](HEAD-UI.md#framebuffer-mode-investigation-static-2026-12-15) |
+| Head | **1.30-000** (menu slots + FBZ framebuffer mode), `update_head.py` by remote entry; identity read back 1.30-000; Pong rally seen on the head, ~6 updates/s | [HEAD-UI](HEAD-UI.md#framebuffer-mode-investigation-static-2026-12-15) |
 | Link at boot | **link4 rx7** (`22bd19f5…`) loads itself at `1D000`: quiet, no grant; companion block `LCB1` at `1E7C0` counting, XIAO heard | 2026-12-15 below |
 | XIAO | `504646b` on ota_1, valid (answers the rx7 info request; page points at MENU > Modchip) | OTA 2026-12-15 |
 | Mirror and touch | Work while granted, through the PC renderer and private head 1.27 image | [SETUP-v0.1](../docs/SETUP-v0.1.md) |

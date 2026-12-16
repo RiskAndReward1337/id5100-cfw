@@ -33,12 +33,14 @@ STOCK = ROOT / "extracted/5100_fu_release_e8.exe"
 LABEL_TABLE = 0x0807B7F0
 LABEL_ROW = 1
 LABEL_ROW_STOCK = bytes.fromhex("00 01 01 00") + bytes.fromhex("48 9f 07 08") * 4
-LABEL_STRINGS = 0x08084FE8
-LABEL_TEXT = b"APRS\0\0\0\0" + b"\x0dAPRS\0\0\0"
+# One string serves both columns: mixed is "\x0dAPRS" (GPS icon, text),
+# upper is the same bytes from +1. Six bytes at the very end of the cave.
+LABEL_STRINGS = 0x08084FFA
+LABEL_TEXT = b"\x0dAPRS\0"
 
 
 def menu_label_entries():
-    upper, mixed = LABEL_STRINGS, LABEL_STRINGS + 8
+    upper, mixed = LABEL_STRINGS + 1, LABEL_STRINGS
     row = bytes.fromhex("01 01 01 00") + b"".join(a.to_bytes(4, "little") for a in (upper, mixed, upper, mixed))
     return ((LABEL_TABLE + 20 * LABEL_ROW, LABEL_ROW_STOCK, row, "payload", "menu label row 1 -> APRS (top MENU entry)"),
             (LABEL_STRINGS, b"\xff" * len(LABEL_TEXT), LABEL_TEXT, "payload", "APRS menu label strings"))
@@ -110,11 +112,12 @@ def menu_slot_entries():
     return tuple(entries)
 
 
-# Framebuffer mode (head 1.29, target/ui/head_fb.S, notes/HEAD-UI.md):
-# link offsets 0x1000..0x23FF write the head framebuffer; while MAIN's block
-# ends in "FB" the display task only pushes it. Two hooks plus 88 bytes in
-# the cave after the draw-list shim.
-FB_CODE = 0x08084F80
+# Framebuffer mode (head 1.30, target/ui/head_fb.S, notes/HEAD-UI.md):
+# FBZ-coded frames at link offsets 0x1000..0x23FF update the head
+# framebuffer; while MAIN's block has 0xFB at +0x43F the display task only
+# pushes it. Two hooks plus 120 bytes in the cave between the draw-list shim
+# and the label strings.
+FB_CODE = 0x08084F7E                    # 2 erased bytes after the shim: the patcher wants separate runs
 FB_RX_HOOK, FB_RX_STOCK = 0x08032060, bytes.fromhex("40 f2 44 41")        # movw r1, #0x444
 FB_REDRAW_HOOK, FB_REDRAW_STOCK = 0x08031116, bytes.fromhex("00 f0 6f fb")  # bl 080317F8
 FB_PUSH, FB_DISPLAY = 0x08031362, 0x080317F8
@@ -153,7 +156,7 @@ def fb_entries(directory, shim):
         raise ValueError("draw-list shim reaches the framebuffer code")
     rx, redraw, code, _entry = assemble_fb(directory)
     return ((FB_RX_HOOK, FB_RX_STOCK, rx, "payload", "framebuffer window in the USART3 receiver bound check"),
-            (FB_REDRAW_HOOK, FB_REDRAW_STOCK, redraw, "payload", "display task: push only while the block ends in FB"),
+            (FB_REDRAW_HOOK, FB_REDRAW_STOCK, redraw, "payload", "display task: push only while block +0x43F is 0xFB"),
             (FB_CODE, b"\xff" * len(code), code, "payload", "framebuffer mode code after the draw-list shim"))
 
 
@@ -264,7 +267,7 @@ def main():
     parser.add_argument("--menu-slots", action="store_true",
                         help="head 1.28: three top-MENU label rows named by MAIN (MENU > Modchip)")
     parser.add_argument("--fb", action="store_true",
-                        help="head 1.29: framebuffer mode (link offsets 0x1000..0x23FF, FB marker)")
+                        help="framebuffer mode: FBZ frames at link offsets 0x1000..0x23FF, 0xFB at block +0x43F")
     args = parser.parse_args()
     build(args.main_artifact.resolve(), args.main_manifest.resolve(), args.output.resolve(), args.head_trigger,
           args.panel, args.adl, args.menu_slots, args.fb)
