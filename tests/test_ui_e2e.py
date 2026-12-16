@@ -15,25 +15,41 @@ absent, so public CI still passes.  Run:
 """
 from __future__ import annotations
 
+import atexit
+import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "headsim"))
 
-HEAD_IMAGE = ROOT / "work/plan191/release/candidate-head.bin"
+STOCK_IMAGE = ROOT / "extracted" / "5100_fu_release_e8.exe"
+HEAD_OVERRIDE = "ID5100_HEAD_IMAGE"
+HEAD_TOOLS = ("arm-none-eabi-gcc", "arm-none-eabi-objdump",
+              "arm-none-eabi-objcopy", "arm-none-eabi-nm")
+
+
+def _head_source_available() -> bool:
+    override = os.environ.get(HEAD_OVERRIDE)
+    if override:
+        return Path(override).is_file()
+    return STOCK_IMAGE.is_file() and all(shutil.which(tool) for tool in HEAD_TOOLS)
+
+
 HAVE = (importlib.util.find_spec("unicorn") is not None
-        and HEAD_IMAGE.exists()
-        and shutil.which("cc") is not None)
+        and shutil.which("cc") is not None
+        and _head_source_available())
 
 if HAVE:
     from live import Renderer
     from screen import Screen, load_fonts
-    from main_ui import MainUI, BUILD_DIR, MODCHIP_SCREEN
+    from main_ui import MainUI, MODCHIP_SCREEN
     from display_drill import version_block
 
 
@@ -49,39 +65,106 @@ def eq_text(case: unittest.TestCase, actual: str, expected: str) -> None:
 
 _renderer = None
 _fonts = None
+_head_image = None
+
+
+def get_head_image() -> Path:
+    """Return a head 1.30 image with --adl --menu-slots --fb.
+
+    Built fresh at test setup from the extracted stock head (or from the
+    ID5100_HEAD_IMAGE override) so the suite never depends on a private
+    release folder or a stale image.
+    """
+    global _head_image
+    if _head_image is not None:
+        return _head_image
+    override = os.environ.get(HEAD_OVERRIDE)
+    if override:
+        path = Path(override)
+        if not path.is_file():
+            raise RuntimeError(f"{HEAD_OVERRIDE}={override} does not exist")
+        _head_image = path
+        return path
+    work = ROOT / "work" / "ui-e2e"
+    work.mkdir(parents=True, exist_ok=True)
+    manifest = work / "head-base.toml"
+    manifest.write_text(
+        'schema = 1\nname = "head-build-base"\n'
+        'description = "Stock base for host head-image build"\n'
+    )
+    output = work / "head-build.exe"
+    subprocess.run(
+        [sys.executable, str(ROOT / "tools/controller/build_aprs_head.py"),
+         str(STOCK_IMAGE), str(manifest), str(output),
+         "--head-trigger", "1.30-000", "--adl", "--menu-slots", "--fb"],
+        check=True, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    image = work / "candidate-head.bin"
+    if not image.is_file():
+        raise RuntimeError("head image build did not produce candidate-head.bin")
+    _head_image = image
+    return image
 
 
 def render_screen(block: bytes):
     global _renderer, _fonts
     if _renderer is None:
-        image = HEAD_IMAGE.read_bytes()
+        image = get_head_image().read_bytes()
         _fonts = load_fonts(image)
         _renderer = Renderer(image)
     return Screen(_renderer.render(block), _fonts)
 
 
-def build_adl_preview(outdir: Path) -> Path:
-    outdir.mkdir(parents=True, exist_ok=True)
-    binary = BUILD_DIR / "adl_preview"
+def build_adl_preview() -> Path:
+    """Compile the host preview fresh into a temp dir and emit its blocks."""
+    outdir = Path(tempfile.mkdtemp(prefix="id5100-ui-e2e-adl-"))
+    atexit.register(shutil.rmtree, str(outdir), ignore_errors=True)
+    binary = outdir / "adl_preview"
     sources = [ROOT / p for p in (
         "target/ui/adl_preview.c", "target/ui/aprs_adl_build.c", "target/ui/aprs_view.c",
         "target/ui/aprs_editor.c", "target/ui/aprs_geo.c",
         "target/settings/preferences.c", "target/aprs_packet.c",
     )]
-    if not binary.exists() or binary.stat().st_mtime < max(p.stat().st_mtime for p in sources):
-        subprocess.run(["cc", "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
-                        *map(str, sources), "-o", str(binary)], check=True, cwd=ROOT)
-    subprocess.run([str(binary), str(outdir)], check=True, cwd=ROOT)
-    return outdir
+    subprocess.run(["cc", "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
+                    *map(str, sources), "-o", str(binary)], check=True, cwd=ROOT)
+    blocks = outdir / "blocks"
+    blocks.mkdir()
+    subprocess.run([str(binary), str(blocks)], check=True, cwd=ROOT)
+    return blocks
 
 
-@unittest.skipUnless(HAVE, "needs cc, Unicorn (work/venv) and the candidate head image")
+@unittest.skipUnless(shutil.which("cc") is not None, "needs a host C compiler")
+class HarnessBuildTests(unittest.TestCase):
+    def test_engine_rebuilds_when_included_source_changes(self):
+        from main_ui import build_engine
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools/headsim").mkdir(parents=True)
+            shutil.copy2(ROOT / "tools/headsim/main_ui_engine.c",
+                         root / "tools/headsim/main_ui_engine.c")
+            shutil.copytree(ROOT / "target", root / "target",
+                            ignore=shutil.ignore_patterns("build", "build-*", "__pycache__"))
+            first = build_engine(root)
+            digest = hashlib.sha256(first.read_bytes()).hexdigest()
+            repeat = build_engine(root)
+            self.assertEqual(hashlib.sha256(repeat.read_bytes()).hexdigest(), digest)
+            aprs_target = root / "target/ui/aprs_target.c"
+            source = aprs_target.read_text()
+            old = "static unsigned stock_km(void) { return rd8(0x138fbu) == 0u; }"
+            self.assertIn(old, source)
+            aprs_target.write_text(source.replace(
+                old, "static unsigned stock_km(void) { return rd8(0x138fbu) != 0u; }"))
+            changed = build_engine(root)
+            self.assertNotEqual(hashlib.sha256(changed.read_bytes()).hexdigest(), digest)
+
+
+@unittest.skipUnless(HAVE, "needs cc, Unicorn (work/venv), the extracted stock head and Arm tools")
 class ScreenReaderTests(unittest.TestCase):
     """Tier 1: decode frames produced by the existing host previews/drills."""
 
     @classmethod
     def setUpClass(cls):
-        cls.blocks = build_adl_preview(BUILD_DIR / "adl-blocks")
+        cls.blocks = build_adl_preview()
 
     def block_screen(self, name: str):
         return render_screen((self.blocks / f"{name}.blk").read_bytes())
@@ -195,7 +278,7 @@ class ScreenReaderTests(unittest.TestCase):
         eq_text(self, side.detail, "GPS WAIT")
 
 
-@unittest.skipUnless(HAVE, "needs cc, Unicorn (work/venv) and the candidate head image")
+@unittest.skipUnless(HAVE, "needs cc, Unicorn (work/venv), the extracted stock head and Arm tools")
 class SimulatedE2ETests(unittest.TestCase):
     """Tier 2: host-built MAIN UI -> head image in Unicorn -> screen reader."""
 

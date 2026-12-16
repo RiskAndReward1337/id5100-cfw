@@ -4,9 +4,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "aprs_target.c"
+#include "test_stock_model.h"
 uint8_t aprs_ui_test_ram[0x20000] __attribute__((aligned(4)));
-static uint32_t mapped;
-static unsigned maps, pushes, push_fails;
+static struct test_stock_model stock_model = { .dashboard_override = 1 };
+#define mapped stock_model.mapped
+#define maps stock_model.maps
+#define pushes stock_model.pushes
+#define pops stock_model.pops
+#define push_fails stock_model.push_fails
+#define menu_builds stock_model.menu_builds
+#define dashboard_in stock_model.dashboard
+#define tune_calls stock_model.tune_calls
+#define hold_feedback stock_model.hold_feedback
 static unsigned test_module_on, module_calls, module_event;
 static int32_t module_value;
 const struct ram_ui_module *aprs_ui_test_module(void)
@@ -27,36 +36,28 @@ void aprs_ui_test_module_page(uint8_t *buf, struct overlay *overlay)
     assert(!overlay);
     buf[PAGE_HDR] = 'U';
 }
-static unsigned menu_builds;
 uint32_t aprs_ui_test_menu_page(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
-    (void)b; (void)c; (void)d; ++menu_builds; return a + 1u;
+    return test_stock_menu_page(&stock_model, aprs_ui_test_ram, a, b, c, d);
 }
-static unsigned pops;
-void aprs_ui_test_pop(void)
-{
-    ++pops; aprs_ui_test_ram[0x13983] = 0; aprs_ui_test_ram[0x13984] = 1;
-    aprs_ui_test_ram[0xce9] = 6; --aprs_ui_test_ram[0x139d7];
-}
+void aprs_ui_test_pop(void) { test_stock_pop(&stock_model, aprs_ui_test_ram); }
 static char badge_mark;
 void aprs_home_badge(char band) { badge_mark = band; }
-/* The dashboard adapter is the RAM interpreter; the binding test supplies
- * its own model input so Monitor composition can be checked here. */
-static struct aprs_view_input dashboard_in;
-void aprs_dashboard_input(struct aprs_view_input *in) { *in = dashboard_in; }
-uint32_t aprs_ui_test_map(uint32_t event) { (void)event; ++maps; return mapped; }
+/* The binding test supplies its own model input so Monitor composition can
+ * be checked here; the shared model applies it through dashboard_override. */
+void aprs_dashboard_input(struct aprs_view_input *in)
+{
+    test_stock_dashboard_input(&stock_model, aprs_ui_test_ram, in);
+}
+uint32_t aprs_ui_test_map(uint32_t event) { return test_stock_map(&stock_model, event); }
 void aprs_ui_test_push(uint16_t id, uint16_t state)
 {
-    assert(id == 0x56 && !state); ++pushes;
-    if (push_fails) return;
-    aprs_ui_test_ram[0x13984] = 0x56; aprs_ui_test_ram[0xce9] = 0x1d;
-    aprs_ui_test_ram[0x139d7] = 1;                /* stock push advanced the depth */
+    test_stock_push(&stock_model, aprs_ui_test_ram, id, state);
 }
 static void w32(unsigned a, uint32_t n)
 {
     for (unsigned i = 0; i < 4; ++i) aprs_ui_test_ram[a+i] = (uint8_t)(n >> (24-i*8));
 }
-static unsigned tune_calls, hold_feedback;
 #define A_RX channel_rx(0)
 #define A_WORK channel_work(0)
 static int dial_steps[2];
@@ -68,15 +69,12 @@ int aprs_test_dial_take(unsigned b)
 }
 static void confirm_band(unsigned b,unsigned hz)
 {
-    w32(channel_rx(b),hz); w32(0xb20+4*b,hz); w32(0xb2c+4*b,hz);
+    test_stock_confirm_band(aprs_ui_test_ram,b,hz);
 }
 static void confirm_a(unsigned hz) { confirm_band(0,hz); }
 void aprs_test_tune_band(unsigned b,uint32_t hz)
 {
-    ++tune_calls;
-    assert(rd32(channel_work(b))==hz);
-    assert(aprs_owner==APRS_NONE);
-    if (!hold_feedback) confirm_band(b,hz);
+    test_stock_tune_band(&stock_model, aprs_ui_test_ram, b, hz);
 }
 static void key(unsigned cls, unsigned code)
 {
@@ -728,8 +726,8 @@ static void test_menu(void)
     memcpy(ram + 0x12038, "127000", 6);
     (void)aprs_menu_page(1, 0, 0, 0);
     assert(ram[0xd24 + 21] == 1 && ram[0xd24 + 17] == 22); /* only our cell */
-    ram[0xbf21] = 0; ram[0xd24 + 21] = 0x55; (void)aprs_menu_page(1, 0, 0, 0);
-    assert(ram[0xd24 + 21] == 0x55);                  /* our item is off this page */
+    ram[0xbf21] = 0; (void)aprs_menu_page(1, 0, 0, 0);
+    for (i = 0; i < 8; ++i) assert(ram[0xd24 + 4*i + 1] != 0x55); /* our item is off this page */
     /* Opening Version from Others > Information stays About. */
     ram[0x13987] = 0; ram[0x13988] = 0; ram[0x1398b] = 0; ram[0x1398c] = 0x54;
     screen(0x56, 2); ram[0xce9] = 0x1d; aprs_ui_tick();
@@ -821,6 +819,7 @@ static void test_modchip(void)
     memcpy(ram + 0x12038, "128000", 6);
 
     /* The page, no module loaded. */
+    test_stock_set_screen_below(ram, 2, 1);
     screen(MODCHIP_SCREEN, 2); ram[0xce9] = 0x1d;
     page[0] = 9; page[1] = MODCHIP_SCREEN - 1; page[2] = 0;  /* stock: 0x23 */
     aprs_ui_page(page);
@@ -869,6 +868,7 @@ static void test_modchip(void)
     assert(pops == 1 && rd16(0x13983) == 1 && ram[0x139d7] == 1 && !ram[ADL_RAM]);
     aprs_ui_tick(); assert(pops == 1);
     release();
+    test_stock_set_screen_below(ram, 2, 1);
     screen(MODCHIP_SCREEN, 2); ram[0xce9] = 0x1d;
     key(0x1d, 1); assert(!aprs_ui_action(0x21)); release(); assert(pops == 2);
 #undef COMP

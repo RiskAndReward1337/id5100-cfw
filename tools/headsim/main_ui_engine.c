@@ -4,21 +4,25 @@
  * and supplies the same host callbacks plus a small exported C ABI that
  * tools/headsim/main_ui.py drives through ctypes.  State lives in the
  * fake 128 KB RAM at aprs_ui_test_ram; no real hardware addresses are
- * touched.  The shared library is built into work/ by the test suite.
+ * touched.  The test suite compiles it into a fresh temp directory per run.
  */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "aprs_target.c"
+#include "test_stock_model.h"
 
 uint8_t aprs_ui_test_ram[0x20000] __attribute__((aligned(4)));
 
-static uint32_t mapped;
-static unsigned pushes, pops, push_fails, menu_builds;
-static struct aprs_view_input dashboard_in;
+static struct test_stock_model stock_model;
+#define mapped stock_model.mapped
+#define pushes stock_model.pushes
+#define pops stock_model.pops
+#define menu_builds stock_model.menu_builds
+#define tune_calls stock_model.tune_calls
+#define hold_feedback stock_model.hold_feedback
 static char badge_mark = ' ';
-static unsigned tune_calls, hold_feedback;
 static int dial_steps[2];
 #define A_RX channel_rx(0)
 #define A_WORK channel_work(0)
@@ -55,80 +59,23 @@ void aprs_ui_test_module_page(uint8_t *buf, struct overlay *overlay)
     (void)overlay;
 }
 
-/* Stock class-6 MENU builder model: fills the page header and visible cells
- * from the working list in 11068, count/top/per in BF20..BF27. */
 uint32_t aprs_ui_test_menu_page(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
-    unsigned count = rd16(0xbf26u), top = rd16(0xbf20u), per = rd16(0xbf24u);
-    unsigned visible = 0, i, j;
-    uint8_t *header = aprs_ui_test_ram + 0xd1c;
-    uint8_t *cells = aprs_ui_test_ram + 0xd24;
-    unsigned pages, page;
-    (void)b;
-    (void)c;
-    (void)d;
-    ++menu_builds;
-    if (!per) per = 8;
-    pages = count ? (count + per - 1u) / per : 1u;
-    page = top / per + 1u;
-    if (page > pages) page = pages;
-    for (i = 0; i < 8; ++i) header[i] = 0;
-    header[2] = 1;                         /* pager present */
-    header[3] = (uint8_t)page;
-    header[5] = (uint8_t)pages;
-    header[7] = 1;                         /* two-column menu layout */
-    for (i = 0; i < 8; ++i)
-        for (j = 0; j < 4; ++j) cells[4 * i + j] = 0;
-    for (i = top; i < count && visible < per && visible < 8; ++i, ++visible) {
-        uint8_t type = rd8(0x11068u + 3u * i);
-        unsigned id = rd16(0x11068u + 3u * i + 1u);
-        if (type == 1u) {
-            cells[4 * visible] = 1;
-            cells[4 * visible + 1] = (uint8_t)(id - 1u);
-        }
-    }
-    aprs_ui_test_ram[0xda4] = (uint8_t)visible;  /* block + 0x110 */
-    aprs_ui_test_ram[0xce9] = 6;                 /* class 6: stock MENU */
-    return a + 1u;
+    return test_stock_menu_page(&stock_model, aprs_ui_test_ram, a, b, c, d);
 }
 
-void aprs_ui_test_pop(void)
-{
-    ++pops;
-    aprs_ui_test_ram[0x13983] = 0;
-    aprs_ui_test_ram[0x13984] = 1;
-    aprs_ui_test_ram[0xce9] = 6;
-    if (aprs_ui_test_ram[0x139d7]) --aprs_ui_test_ram[0x139d7];
-}
+void aprs_ui_test_pop(void) { test_stock_pop(&stock_model, aprs_ui_test_ram); }
 
 void aprs_home_badge(char band) { badge_mark = band; }
 
 uint32_t aprs_ui_test_map(uint32_t event)
 {
-    (void)event;
-    return mapped;
+    return test_stock_map(&stock_model, event);
 }
 
-/* Model the stock page push (FFF5423E(0x56,0)): record the current screen
- * at the new stack entry, advance depth, then become screen 0x56 class 1D. */
 void aprs_ui_test_push(uint16_t id, uint16_t state)
 {
-    unsigned old_screen = rd16(0x13983u);
-    unsigned depth = rd8(0x139d7u);
-    unsigned at;
-    (void)id;
-    (void)state;
-    ++pushes;
-    if (push_fails) return;
-    at = 0x13987u + 4u * depth;
-    aprs_ui_test_ram[at] = (uint8_t)(old_screen >> 8);
-    aprs_ui_test_ram[at + 1] = (uint8_t)old_screen;
-    aprs_ui_test_ram[at + 2] = 0;
-    aprs_ui_test_ram[at + 3] = 0;
-    aprs_ui_test_ram[0x13983] = 0;
-    aprs_ui_test_ram[0x13984] = 0x56;
-    aprs_ui_test_ram[0xce9] = 0x1d;
-    aprs_ui_test_ram[0x139d7] = (uint8_t)(depth + 1u);
+    test_stock_push(&stock_model, aprs_ui_test_ram, id, state);
 }
 
 int aprs_test_dial_take(unsigned b)
@@ -138,68 +85,14 @@ int aprs_test_dial_take(unsigned b)
     return delta;
 }
 
-static void confirm_band(unsigned b, uint32_t hz)
-{
-    w32_ram(channel_rx(b), hz);
-    w32_ram(0xb20u + 4u * b, hz);
-    w32_ram(0xb2cu + 4u * b, hz);
-}
-
 void aprs_test_tune_band(unsigned b, uint32_t hz)
 {
-    ++tune_calls;
-    if (!hold_feedback) confirm_band(b, hz);
-}
-
-/* Dashboard input is read from the fake RAM like target/modules/dashboard. */
-static void locator(char out[APRS_VIEW_GRID], const struct aprs_input *fix)
-{
-    const uint32_t deg = 60000u;
-    int32_t lat = (int32_t)fix->record[0] * (int32_t)deg + (((unsigned)fix->record[1] << 8) | fix->record[2]);
-    int32_t lon = (int32_t)fix->record[4] * (int32_t)deg + (((unsigned)fix->record[5] << 8) | fix->record[6]);
-    uint32_t x, y;
-    if (fix->record[3] == 'S') lat = -lat;
-    if (fix->record[7] == 'W') lon = -lon;
-    x = (uint32_t)(lon + 180 * (int32_t)deg);
-    y = (uint32_t)(lat + 90 * (int32_t)deg);
-    out[0] = (char)('A' + x / (20 * deg));
-    out[1] = (char)('A' + y / (10 * deg));
-    out[2] = (char)('0' + (x % (20 * deg)) / (2 * deg));
-    out[3] = (char)('0' + (y % (10 * deg)) / deg);
-    out[4] = (char)('a' + (x % (2 * deg)) / (5 * 1000u));
-    out[5] = (char)('a' + (y % deg) / (25 * 100u));
-    out[6] = 0;
+    test_stock_tune_band(&stock_model, aprs_ui_test_ram, b, hz);
 }
 
 void aprs_dashboard_input(struct aprs_view_input *out)
 {
-    struct aprs_view_input in = {0};
-    struct aprs_input gps;
-    in.runner_valid = rd32(BEACON_STATUS_ADDR) == BEACON_STATUS_MAGIC &&
-                      rd16(BEACON_STATUS_ADDR + offsetof(struct beacon_status, rev)) == BEACON_STATUS_TIMED_REV &&
-                      rd32(0x1c3f0u) == 0x53564331u;
-    in.armed = rd32(BEACON_STATUS_ADDR + offsetof(struct beacon_status, armed)) != 0;
-    in.phase = rd8(BEACON_STATUS_ADDR + offsetof(struct beacon_status, phase));
-    in.fault = rd8(BEACON_STATUS_ADDR + offsetof(struct beacon_status, fault));
-    in.now_ms = rd32(BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, now_ms));
-    in.manual_pending = !!(rd16(BEACON_STATUS_ADDR + offsetof(struct beacon_status, flags)) & BEACON_MANUAL);
-    in.pending = !!(rd16(BEACON_STATUS_ADDR + offsetof(struct beacon_status, flags)) & BEACON_PENDING);
-    in.wait_reason = (uint8_t)rd16(BEACON_STATUS_ADDR + offsetof(struct beacon_status, reserved));
-    in.pending_since_ms = rd32(BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, pending_since_ms));
-    in.last_tx_ms = rd32(BEACON_STATUS_ADDR + offsetof(struct beacon_status_timed, last_tx_ms));
-    in.next_ms = rd32(BEACON_STATUS_ADDR + offsetof(struct beacon_status, next_slot));
-    in.tx_frames = rd16(BEACON_STATUS_ADDR + offsetof(struct beacon_status, frames));
-    in.skipped = rd16(BEACON_STATUS_ADDR + offsetof(struct beacon_status, skipped));
-    in.gps_valid = (uint8_t)aprs_gps_snapshot(&gps, rd8);
-    if (in.gps_valid) locator(in.grid, &gps);
-    in.rx_valid = rd32(0x1b700u) == 0x41525831u;
-    if (in.rx_valid) {
-        in.rx_state = rd8(0x1b705u);
-        in.rx_fault = rd8(0x1b707u);
-        in.rx_frames = rd32(0x1b72cu);
-        in.rx_overruns = rd32(0x1b710u);
-    }
-    *out = in;
+    test_stock_dashboard_input(&stock_model, aprs_ui_test_ram, out);
 }
 
 static void reset_menu_fixture(void)
@@ -231,10 +124,12 @@ void eui_reset(void)
 {
     memset(aprs_ui_test_ram, 0, 0x20000);
     mapped = 0;
-    pushes = pops = push_fails = menu_builds = 0;
+    stock_model.maps = 0;
+    pushes = pops = stock_model.push_fails = menu_builds = 0;
     tune_calls = hold_feedback = 0;
+    stock_model.dashboard_override = 0;
     dial_steps[0] = dial_steps[1] = 0;
-    memset(&dashboard_in, 0, sizeof dashboard_in);
+    memset(&stock_model.dashboard, 0, sizeof stock_model.dashboard);
     memset(&side_state, 0, sizeof side_state);
     memset(&buttons, 0, sizeof buttons);
     memset(&modchip, 0, sizeof modchip);
@@ -250,7 +145,7 @@ void eui_reset(void)
     aprs_ui_test_ram[0x1397b] = 0x80;
     aprs_channel = 0;
     w32_ram(A_WORK, 144390000u);
-    confirm_band(0, 144390000u);
+    test_stock_confirm_band(aprs_ui_test_ram, 0, 144390000u);
     aprs_settings_init();
     aprs_ui_tick();
     reset_menu_fixture();
@@ -345,7 +240,7 @@ void eui_set_channel(unsigned band, uint32_t hz)
 {
     w32_ram(channel_work(band), hz);
     w32_ram(channel_work(band) + 4, 0);
-    confirm_band(band, hz);
+    test_stock_confirm_band(aprs_ui_test_ram, band, hz);
 }
 void eui_set_stock_setting(unsigned address, unsigned value)
 {
@@ -438,12 +333,6 @@ void eui_modchip_pass(unsigned passes)
 {
     w32_ram(LINK_COMP_ADDR + offsetof(struct link_companion, passes), passes);
 }
-void eui_modchip_request(void)
-{
-    /* Expose the resident request/watch word for assertions. */
-    aprs_ui_test_ram[0x1c00c] = aprs_ui_test_ram[0x1c00c];
-}
-
 uint32_t eui_modchip_request_value(void)
 {
     return r32_ram(LINK_COMP_ADDR + offsetof(struct link_companion, request));
@@ -509,17 +398,15 @@ void eui_block(uint8_t *out)
 
 /* Stock pop model for setting screens opened from MENU: the stock key
  * handler moves the screen stack on an unconsumed BACK/MENU action. */
-void eui_stock_pop(void)
+void eui_stock_pop(void) { test_stock_pop(&stock_model, aprs_ui_test_ram); }
+
+void eui_set_tx_band(unsigned band)
 {
-    unsigned depth = aprs_ui_test_ram[0x139d7u];
-    if (depth) {
-        unsigned at = 0x13987u + 4u * (depth - 1u);
-        unsigned id = (unsigned)aprs_ui_test_ram[at] << 8 | aprs_ui_test_ram[at + 1];
-        aprs_ui_test_ram[0x13983] = (uint8_t)(id >> 8);
-        aprs_ui_test_ram[0x13984] = (uint8_t)id;
-        aprs_ui_test_ram[0x139d7] = (uint8_t)(depth - 1u);
-        aprs_ui_test_ram[0xce9] = id == 1 ? 6u : id == 0 ? (uint8_t)(3u + ((aprs_ui_test_ram[0x1397b] >> 6) & 1u)) : 0x1du;
-    }
+    struct aprs_settings *s = aprs_settings_state();
+    s->active.band = (uint8_t)((s->active.band & ~APRS_PREF_TX_B) |
+                               ((band & 1u) ? APRS_PREF_TX_B : 0u));
+    s->draft.band = (uint8_t)((s->draft.band & ~APRS_PREF_TX_B) |
+                              ((band & 1u) ? APRS_PREF_TX_B : 0u));
 }
 
 /* Small accessors for assertions that are not pixels (state checks paired

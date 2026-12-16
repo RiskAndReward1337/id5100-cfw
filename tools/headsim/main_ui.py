@@ -2,45 +2,42 @@
 """ctypes harness around the host-built MAIN APRS UI shared library.
 
 `main_ui_engine.c` includes target/ui/aprs_target.c with APRS_UI_HOST_TEST and
-exposes a small C ABI.  This module compiles it into work/ui-e2e/libmainui.so
-and offers fixtures plus the display block assembled from the fake RAM
-(MAIN's block at 0xC94..0x10D7 is the same layout the head receiver expects).
+exposes a small C ABI.  This module compiles it into a fresh temporary
+directory per run and offers fixtures plus the display block assembled from
+the fake RAM (MAIN's block at 0xC94..0x10D7 is the same layout the head
+receiver expects).
 
 Run by tests/test_ui_e2e.py; no real radio or serial port is touched.
 """
 from __future__ import annotations
 
+import atexit
 import ctypes
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 from typing import Iterable, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
-HERE = Path(__file__).resolve().parent
-ENGINE_C = HERE / "main_ui_engine.c"
-BUILD_DIR = ROOT / "work" / "ui-e2e"
-LIB = BUILD_DIR / "libmainui.so"
-TARGET = ROOT / "target"
-SOURCES = [
-    ENGINE_C,
-    TARGET / "ui/aprs_controls.c",
-    TARGET / "ui/aprs_editor.c",
-    TARGET / "ui/aprs_geo.c",
-    TARGET / "ui/aprs_view.c",
-    TARGET / "ui/aprs_adl_build.c",
-    TARGET / "ui/modchip.c",
-    TARGET / "aprs_gps.c",
-    TARGET / "settings/runtime.c",
-    TARGET / "settings/preferences.c",
-    TARGET / "aprs_packet.c",
-]
-CFLAGS = [
+REL_SOURCES = (
+    "tools/headsim/main_ui_engine.c",
+    "target/ui/aprs_controls.c",
+    "target/ui/aprs_editor.c",
+    "target/ui/aprs_geo.c",
+    "target/ui/aprs_view.c",
+    "target/ui/aprs_adl_build.c",
+    "target/ui/modchip.c",
+    "target/aprs_gps.c",
+    "target/settings/runtime.c",
+    "target/settings/preferences.c",
+    "target/aprs_packet.c",
+)
+CFLAGS = (
     "-std=c99", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fPIC", "-shared",
     "-DAPRS_UI_HOST_TEST", "-DAPRS_NATIVE_DIAL", "-DAPRS_HEAD_TITLE",
     "-DAPRS_HEAD_PANEL", "-DMODCHIP_MENU", "-DLINK_MSG",
-    f"-I{TARGET / 'ui'}", f"-I{TARGET}", f"-I{TARGET / 'settings'}",
-    f"-I{TARGET / 'service'}",
-]
+)
 
 # RAM addresses (documented in OVERVIEW.md and target/ui headers).
 BLOCK = 0xC94
@@ -63,14 +60,26 @@ EDITOR_STATUS, EDITOR_SETTINGS, EDITOR_VALUE, EDITOR_RADAR, EDITOR_HEARD_DETAIL 
 A_WORK, B_WORK = 0x122A1, 0x122A1 + 0x39
 
 
-def build_engine(force: bool = False) -> Path:
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    newest = max(p.stat().st_mtime for p in SOURCES)
-    if not force and LIB.exists() and LIB.stat().st_mtime >= newest:
-        return LIB
-    cmd = ["cc", *CFLAGS, *(str(p) for p in SOURCES), "-o", str(LIB)]
-    subprocess.run(cmd, check=True, cwd=ROOT)
-    return LIB
+def build_engine(root: Path = ROOT) -> Path:
+    """Build the host UI shared library from `root` into a fresh temp dir.
+
+    Always compiles: every .c and header in the tree is an implicit input via
+    the preprocessor, so mtime or a partial source list can hide edits (for
+    example aprs_target.c is included by main_ui_engine.c).
+    """
+    root = Path(root).resolve()
+    outdir = Path(tempfile.mkdtemp(prefix="id5100-ui-e2e-"))
+    atexit.register(shutil.rmtree, str(outdir), ignore_errors=True)
+    target = root / "target"
+    cflags = [
+        *CFLAGS,
+        f"-I{target / 'ui'}", f"-I{target}", f"-I{target / 'settings'}",
+        f"-I{target / 'service'}",
+    ]
+    lib = outdir / "libmainui.so"
+    cmd = ["cc", *cflags, *(str(root / rel) for rel in REL_SOURCES), "-o", str(lib)]
+    subprocess.run(cmd, check=True, cwd=root)
+    return lib
 
 
 class MainUI:
@@ -84,7 +93,7 @@ class MainUI:
         lib.eui_badge.restype = ctypes.c_char
         lib.eui_modchip_request_value.restype = ctypes.c_uint32
         lib.eui_modchip_watch.restype = ctypes.c_uint
-        for name in ("eui_native_press", "eui_set_focus"):
+        for name in ("eui_native_press", "eui_set_focus", "eui_set_tx_band"):
             getattr(lib, name).argtypes = [ctypes.c_uint]
         lib.eui_dial_native.argtypes = [ctypes.c_uint, ctypes.c_int]
         lib.eui_dial_editor.argtypes = [ctypes.c_uint, ctypes.c_int]
@@ -165,13 +174,8 @@ class MainUI:
     def set_stock_units_miles(self, miles: bool) -> None:
         self.lib.eui_set_stock_units(1 if miles else 0)
 
-    def settings_active_band(self, band: int) -> None:
-        # struct aprs_settings { magic u32; active .. } active.band at +4+61.
-        # Only the TX band bit matters (0xA0: B); tweak the packed byte.
-        address = SETTINGS + 4 + 61
-        value = self.ram[address]
-        value = (value & ~1) | (band & 1)
-        self.ram[address] = value
+    def set_tx_band(self, band: int) -> None:
+        self.lib.eui_set_tx_band(band)
 
     def heard_clear(self) -> None:
         self.lib.eui_heard_clear()
@@ -269,12 +273,12 @@ class MainUI:
         self.release()     # UI_OPEN holds the control latch until release
         self.page()
 
-    def enter_side(self, band: int, head: bytes = b"127000", now_ms: int = 10000) -> None:
+    def enter_side(self, band: int) -> None:
         """Enter the native dual-watch APRS side on `band` (0=A, 1=B)."""
         assert band in (0, 1)
         self.set_dualwatch(True)
         self.set_channel(band, 144390000)
-        self.settings_active_band(band)
+        self.set_tx_band(band)
         self.set_focus(band)
         self.tick()
         self.lib.eui_native_press(band)

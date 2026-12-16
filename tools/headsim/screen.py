@@ -12,7 +12,7 @@ Framebuffer layout (notes/HEAD-UI.md): 16 pages of 320 column bytes, index
 Geometry comes from the view/painter contracts in target/ui/: adl_panel,
 adl_main, adl_home, radar_page, head_panel and the stock class-6 MENU.
 
-    screen = Screen.from_image(Path("work/plan191/release/candidate-head.bin").read_bytes(),
+    screen = Screen.from_image(Path("work/ui-e2e/candidate-head.bin").read_bytes(),
                                framebuffer)
     screen.text(8, 4, font=12)        # arbitrary line decode
     panel = screen.panel()            # panel list/detail/editor structure
