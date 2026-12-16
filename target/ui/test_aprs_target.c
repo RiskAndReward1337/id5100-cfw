@@ -704,29 +704,40 @@ static void test_side(void)
     screen(0x21, 0); w32(now, 5500); aprs_ui_tick();
     assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && !side_state.shown &&
            !(aprs_ui_test_ram[0x12423] & 1));
-    /* In the gap (class 3 with dual-watch, but nonzero screen id) the head
-     * would paint the home record while MAIN is not refreshing it: clear. */
+    /* Transition gap (class 3 with dual-watch, but nonzero screen id): the
+     * MENU press changes the screen id before the block class. Keep the
+     * record through a short gap (no stock VFO frame)... */
     aprs_ui_test_ram[0xce9] = 3;
     aprs_ui_test_ram[0x12423] = 0;
     screen(0x21, 0); w32(now, 5600); aprs_ui_tick();
+    assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && !(aprs_ui_test_ram[0x12423] & 1));
+    w32(now, 5600 + SIDE_GAP_MS - 1); aprs_ui_tick();
+    assert(rec[0] == 'A' && !(aprs_ui_test_ram[0x12423] & 1));
+    /* ...the gap restarts after leaving it... */
+    aprs_ui_test_ram[0xce9] = 6; w32(now, 6590); aprs_ui_tick();
+    aprs_ui_test_ram[0xce9] = 3; w32(now, 6595); aprs_ui_tick();
+    w32(now, 6595 + SIDE_GAP_MS - 1); aprs_ui_tick();
+    assert(rec[0] == 'A' && !(aprs_ui_test_ram[0x12423] & 1));
+    /* ...but a gap that persists clears it, so ages can't freeze on screen. */
+    w32(now, 6595 + SIDE_GAP_MS); aprs_ui_tick();
     assert(rec[0] == 0 && !side_state.shown && (aprs_ui_test_ram[0x12423] & 1));
     aprs_ui_test_ram[0x12423] = 0;
-    screen(0, 0); w32(now, 5700); aprs_ui_tick();
+    screen(0, 0); w32(now, 7700); aprs_ui_tick();
     assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
-    rec[0] = 'A'; rec[3] = ADL_SCREEN_PANEL; w32(now, 6000); aprs_ui_tick();
+    rec[0] = 'A'; rec[3] = ADL_SCREEN_PANEL; w32(now, 8000); aprs_ui_tick();
     assert(rec[0] == 'A');
-    screen(0, 0); w32(now, 6500); aprs_ui_tick();
+    screen(0, 0); w32(now, 8500); aprs_ui_tick();
     assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
     /* Turning the APRS side off (service gone here) clears the retained list. */
     {
         uint32_t cookie = rd32(0x1c3f0u);
         w32(0x1c3f0u, 0);
         aprs_ui_test_ram[0x12423] = 0;
-        w32(now, 6800); aprs_ui_tick();
+        w32(now, 8800); aprs_ui_tick();
         assert(rec[0] == 0 && !side_state.shown && (aprs_ui_test_ram[0x12423] & 1));
         w32(0x1c3f0u, cookie);
         aprs_ui_test_ram[0x12423] = 0;
-        w32(now, 6900); aprs_ui_tick();
+        w32(now, 8900); aprs_ui_tick();
         assert(rec[0] == 'A' && rec[3] == ADL_SCREEN_HOME && side_state.shown);
     }
     test_side_events();

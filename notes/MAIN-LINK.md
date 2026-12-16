@@ -99,9 +99,9 @@ before refilling stock fields. FUN_fff14b7a runs the rebuild on `0x12423` bit
 sender right after it, so a cleared draw list reached the head before MAIN's
 tick could restore it (bench, 2026-12-10: the side flickered). MAIN 1.61
 shortens the four clears to 0x338, so they stop at +0x33F; MAIN keeps its home
-record only across non-home classes the head does not paint, and clears it
-whenever the head could paint it while MAIN is not refreshing it or when the
-APRS side stops.
+record across non-home classes and through the short screen-id/class gap
+of a screen change, and clears it if that gap lasts 1 s or the APRS side
+stops ([APRS-UI](APRS-UI.md)).
 
 ## 3. The 0x444-byte store (RAM `0xC94`) — MAIN owns it
 

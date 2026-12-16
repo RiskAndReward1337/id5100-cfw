@@ -213,9 +213,12 @@ else leaves the stock screen. Two lists exist:
   half (A: x 0–158, B: x 160–319) between y 19 and 107. The record is retained
   across non-home classes the head will not paint (MENU 06, Version/About 1D,
   INFORMATION 05), so returning home paints the side immediately instead of
-  exposing stock VFO for a frame. MAIN clears it whenever the head could paint
-  it while MAIN is not refreshing it (classes 1–4 with dual-watch set) and when
-  the APRS side stops. The panel owns the region while visible.
+  exposing stock VFO for a frame. Stock changes the screen id before the block
+  class (the rebuild runs about twice a second), so pressing MENU passes
+  through a gap where the head still paints home (classes 1–4 with dual-watch)
+  but MAIN no longer refreshes it. The record is kept through that gap and
+  cleared only if it lasts 1 s (`SIDE_GAP_MS`), so ages cannot freeze on
+  screen; it is also cleared when the APRS side stops. The panel owns the region while visible.
 - **Panel** (`ADL_SCREEN_PANEL`): our tagged Version page. Editor and detail
   pages reproduce the 1.25 head painter pixel for pixel; lists use five 17 px
   rows (1.63), the main page adds its buttons (1.64) and About is its own

@@ -440,6 +440,12 @@ class SimulatedE2ETests(unittest.TestCase):
         ui.enter_side(0)
         self.assertTrue(self.screen().home().side(0).present)
 
+        # Pressing MENU: stock sets screen 1 before the block class leaves
+        # home, so the head still paints home. The side must stay drawn.
+        ui.lib.eui_screen(1, 0, 0x03)
+        ui.tick()
+        self.assertTrue(self.screen().home().side(0).present)
+
         # MENU is class 06 / screen 1; the head cannot paint the home record.
         ui.lib.eui_screen(1, 0, 0x06)
         ui.menu_page()

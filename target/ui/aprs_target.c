@@ -121,10 +121,15 @@ static unsigned displayed_panel_action(void)
 #define ADL_RECORD ((uint8_t *)ADL_RAM)
 #endif
 #define SIDE_EVENT_MS 2500u
+/* Stock changes the screen id and the block class at different times (the
+ * block rebuild runs about twice a second), so pressing MENU or returning home
+ * passes through a short gap where the head still paints home but MAIN's
+ * side_home() is false. Keep the home list through a gap this short. */
+#define SIDE_GAP_MS 1000u
 static struct {
-    uint8_t shown, side, event, warn;
+    uint8_t shown, side, event, warn, in_gap;
     uint16_t crc;
-    uint32_t event_until, composed, heard_at;
+    uint32_t event_until, composed, heard_at, gap_since;
     char heard_by[APRS_VIEW_CALL];
 } side_state;
 static int side_home(void);
@@ -902,14 +907,24 @@ static void side_tick(void)
         /* Retain the home record across non-home classes (MENU 06, Version/
          * About 1D, INFORMATION 05), where the head will not paint it, so
          * returning home paints the side immediately instead of stock VFO.
-         * Where the head does paint classes 1-4 + dual-watch (a nonzero screen
-         * id/depth gap) MAIN is not refreshing it; clear it instead of leaving
-         * frozen ages. */
-        if (rd8(ADL_RAM + 3u) == ADL_SCREEN_HOME && head_paints_home())
-            side_clear();
+         * Where the head does paint it (classes 1-4 + dual-watch with a
+         * nonzero screen id or depth) MAIN is not refreshing it: ride out a
+         * transition gap, but clear a gap that persists so ages can't freeze. */
+        if (head_paints_home()) {
+            if (!side_state.in_gap) {
+                side_state.in_gap = 1;
+                side_state.gap_since = now;
+            } else if (rd8(ADL_RAM + 3u) == ADL_SCREEN_HOME &&
+                       (uint32_t)(now - side_state.gap_since) >= SIDE_GAP_MS) {
+                side_clear();
+            }
+        } else {
+            side_state.in_gap = 0;
+        }
         side_state.shown = 0;
         return;
     }
+    side_state.in_gap = 0;
     unsigned failed=!tune.active && tune.failed && (int32_t)(tune.prompt_until-now)>0;
     if (!service_ready() || (!tune.active && !failed) || tune.legacy || !head_has_adl()) {
         side_clear();
