@@ -61,7 +61,11 @@ the display-read `UC_HOOK_MEM_READ`: under Unicorn 2.1.4 that hook dropped
 Thumb IT state and faulted the stock class `06` MENU painter at `0x08042DD0`.
 Without it the mirror paints dual-watch home (class `03`/`04`), the APRS
 panels, stock MENU class `06`, INFORMATION class `05`, Modchip and
-Version/About class `1D`. All demo GIFs under `notes/assets/` are rendered
+Version/About class `1D`. A block snapshot whose screen class and draw-list
+record disagree (a link sweep spanning a block update) is held instead of
+rendered, and a block the head publishes only partially is retried through a
+fresh emulator, so a transition never flashes the stock fallback or a torn
+frame. All demo GIFs under `notes/assets/` are rendered
 this way; no camera captures remain. `--clip modchip` expects the Modchip
 page on screen; the other clips start from the APRS-side Home screen.
 

@@ -66,6 +66,42 @@ assert drill.trace(version_block(rows, 'version')).title == 'VERSION'
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_live_mirror_holds_mixed_screen_draw_list_blocks(self):
+        code = """
+import sys
+sys.path.insert(0, 'tools/headsim')
+from live import ADL_OFFSET, adl_crc, mixed_screen_record
+
+def block(cls, dual, tag, magic=b'AD', version=1, bad_crc=False):
+    b = bytearray(0x444)
+    b[0x55] = cls
+    b[0x68] = 0x40 if dual else 0
+    rec = ADL_OFFSET
+    b[rec:rec + 2] = magic
+    b[rec + 2] = version
+    b[rec + 3] = tag
+    b[rec + 5] = 2
+    crc = adl_crc(bytes(b[rec:rec + 0x100])) ^ (0xFFFF if bad_crc else 0)
+    b[rec + 6] = crc & 0xFF
+    b[rec + 7] = crc >> 8
+    return bytes(b)
+
+# consistent home and panel blocks render
+assert not mixed_screen_record(block(3, True, 0xF0))
+assert not mixed_screen_record(block(0x1D, False, 0x1D))
+# a home class with the panel record, a corrupt CRC or a bad header is held
+assert mixed_screen_record(block(3, True, 0x1D))
+assert mixed_screen_record(block(0x1D, False, 0x1D, bad_crc=True))
+assert mixed_screen_record(block(0x1D, False, 0x1D, version=2))
+# other screen classes and home without dual-watch pass through
+assert not mixed_screen_record(block(6, False, 0x1D))
+assert not mixed_screen_record(block(3, False, 0x1D))
+assert not mixed_screen_record(block(3, True, 0xF0, magic=b'--'))
+"""
+        r = subprocess.run([sys.executable, "-c", code], cwd=REPO,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     @unittest.skipUnless(all(shutil.which(tool) for tool in
                              ("cc", "arm-none-eabi-gcc", "arm-none-eabi-objcopy",
                               "arm-none-eabi-nm")), "needs host C and Arm GNU tools")

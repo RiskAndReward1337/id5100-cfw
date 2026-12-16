@@ -26,10 +26,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from display_drill import INTERMEDIATE, SIZE, VISIBLE  # noqa: E402
+from display_drill import DisplayDrill, SIZE, VISIBLE  # noqa: E402
 from home_drill import HomeDrill  # noqa: E402
-from display_drill import DisplayDrill  # noqa: E402
-from adl_drill import PAINT, TOUCH, TOUCH_RESULT  # noqa: E402
+from adl_drill import TOUCH, TOUCH_RESULT  # noqa: E402
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3  # noqa: E402
 
 FRAMEBUFFER, FB_BYTES = 0x20000008, 320 * 128 // 8
@@ -49,6 +48,50 @@ class LiveDrill(HomeDrill):
         self.head.uc.mem_write(0, alias)
         self.reads: set[int] = set()
 
+    # DisplayDrill installs title/row trace hooks for the host drills; their
+    # ASCII decoding can reject transient page data during screen transitions.
+    def _title(self, uc, pc, size, user):
+        pass
+
+    def _row(self, uc, pc, size, user):
+        pass
+
+
+HOME_CLASSES = (1, 2, 3, 4)
+ADL_OFFSET = 0x340
+ADL_SCREEN_HOME = 0xF0
+ADL_SCREEN_PANEL = 0x1D
+
+
+def adl_crc(record: bytes) -> int:
+    """CRC-16/CCITT-FALSE over header bytes 2..5 and the operation bytes."""
+    length = record[5]
+    crc = 0xFFFF
+    order = list(range(2, 6)) + list(range(8, 8 + length))
+    for i in order:
+        crc ^= record[i] << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def mixed_screen_record(block: bytes) -> bool:
+    """A block snapshot that mixed the screen class with an inconsistent
+    draw-list record (link sweeps can span a block update). The head would
+    ignore the mismatched or corrupt record and flash the stock screen; hold
+    the previous frame until the next block is consistent."""
+    record = block[ADL_OFFSET:ADL_OFFSET + 0x100]
+    cls = block[0x55]
+    home = cls in HOME_CLASSES and (block[0x68] & 0x40)
+    if not home and cls != ADL_SCREEN_PANEL:
+        return False
+    if record[:2] != b"AD":
+        return False
+    if record[2] != 1 or record[5] > 0xF8 or (record[6] | record[7] << 8) != adl_crc(record):
+        return True
+    want = ADL_SCREEN_HOME if home else ADL_SCREEN_PANEL
+    return record[3] != want
+
 
 class Renderer:
     def __init__(self, image: bytes):
@@ -57,6 +100,9 @@ class Renderer:
         self.mismatches = 0
 
     def render(self, block: bytes) -> bytes:
+        return self._render(block, True)
+
+    def _render(self, block: bytes, retry: bool) -> bytes:
         uc = self.drill.head.uc
         # Same seeding as adl_drill.render: force the head's full-copy publish path.
         uc.mem_write(VISIBLE + 4, block[4:5])
@@ -70,17 +116,22 @@ class Renderer:
             self.drill.paint(block)
         except RuntimeError as e:
             # The drill asserts a full-copy publish; rarely the head publishes
-            # only part of it. The real head holds the whole block (it has seen
-            # every delta), so install the block as published and paint that.
-            # Painting the half-published state drew a stale clock cell ("18:0█").
+            # only part of it. The partial publish leaves the head's internal
+            # display state stale, so patching the block and calling PAINT on
+            # the same emulator can draw a broken transition frame (e.g. the
+            # stock VFO home half on the way to MENU). Render the complete block
+            # through a fresh head image first; if that publish is also only
+            # partial, raise so the caller holds the last frame.
             if "publish mismatch" not in str(e):
                 raise
             self.mismatches += 1
-            uc.mem_write(INTERMEDIATE, block)
-            uc.mem_write(VISIBLE, block)
-            self.drill._call(PAINT)
+            if retry:
+                self.drill = LiveDrill(self.image)
+                return self._render(block, False)
+            # The direct paint would use the head's stale display state; skip
+            # this intermediate block instead (the caller holds the last frame).
+            raise RuntimeError("publish mismatch after a fresh head emulator") from e
         return bytes(uc.mem_read(FRAMEBUFFER, FB_BYTES))
-
 
     def touch(self, x: int, y: int) -> bytes:
         """The real head's touch decoder on the screen last rendered: the event
@@ -141,6 +192,11 @@ def main() -> int:
                 block = bytes.fromhex(j["block"])
                 if len(block) != SIZE:
                     raise ValueError(f"block is {len(block)} bytes")
+                if mixed_screen_record(block):
+                    print(f"seq {j['seq']}: mixed screen/draw-list block; holding last frame", flush=True)
+                    seq = j["seq"]
+                    time.sleep(args.interval)
+                    continue
                 t = time.monotonic()
                 before = renderer.mismatches
                 try:
