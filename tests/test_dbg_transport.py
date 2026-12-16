@@ -48,6 +48,25 @@ class DebugTransportTests(unittest.TestCase):
                 self.assertIsNone(self.port().request(payload, timeout=0.5, tries=3))
                 self.assertEqual(write.call_count, 1)
 
+    def test_reads_retry_after_lost_replies(self):
+        """Replies to the first four sends are lost; the fifth read try lands."""
+        reply = dbg.PREFIX + b"r0001D000" + b"AB" * 4 + b"\xfd"
+        sends = []
+        tick = [0.0]
+
+        def now():
+            tick[0] += 0.02
+            return tick[0]
+
+        port = self.port()
+        port.layout = {"read": 120}
+        with patch.object(dbg.time, "monotonic", side_effect=now), \
+             patch.object(dbg.os, "write", side_effect=lambda _fd, data: sends.append(data) or len(data)), \
+             patch.object(dbg.os, "read", side_effect=lambda *_: reply if len(sends) >= 5 else b""), \
+             patch.object(dbg.select, "select", return_value=([123], [123], [])):
+            self.assertEqual(dbg.peek(port, 0x1D000, 4), b"\xab" * 4)
+        self.assertEqual(len(sends), 5)   # beyond the old three tries
+
     def test_port_lock_excludes_another_client_and_releases(self):
         attrs = lambda _fd: [0, 0, 0, 0, 0, 0, [0]*32]
         with tempfile.NamedTemporaryFile() as f, \

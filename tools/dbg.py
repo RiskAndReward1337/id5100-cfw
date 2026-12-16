@@ -173,11 +173,17 @@ def check(reply: str | None, want: str) -> str:
     return reply[1:]
 
 
+# A full 120-byte read reply is ~260 bytes on the wire (~270 ms at 9600) and
+# MAIN answers between foreground passes; long module compares lost replies at
+# the 0.6 s x 3 default. Reads have no side effects, so give them more room.
+READ_TIMEOUT, READ_TRIES = 1.0, 5
+
+
 def peek(port: Port, addr: int, n: int) -> bytes:
     out = b""
     while n > 0:
         k = min(n, port.layout["read"])
-        body = check(port.request(f"R{addr:08X}{k:02X}"), "r")
+        body = check(port.request(f"R{addr:08X}{k:02X}", READ_TIMEOUT, READ_TRIES), "r")
         if int(body[:8], 16) != addr:
             raise SystemExit(f"reply for 0x{int(body[:8], 16):08x}, asked 0x{addr:08x}")
         out += bytes.fromhex(body[8:])
