@@ -1,7 +1,5 @@
 # Hardware — what the firmware and the service manual identify
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 The CPU identities below are now reconciled with the ID-5100 service manual
 (owner's text copy `sm.txt`, parts list and port allocation
 tables 4-5…4-8). Firmware-side evidence is in `notes/FIRMWARE-ARCH.md` (MAIN)
@@ -171,7 +169,7 @@ peripheral state byte for byte. Neither signal wire was isolated and
 off-state current was not measured, so the back-power path is not
 established. See [the RX_FAULT latch](APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault).
 This test covered one burst only. Later link, BLE and messaging results
-are in [STATUS](STATUS.md).
+are tracked in the [roadmap](ROADMAP.md).
 
 Private bench artifacts (SHA-256, relative to the directory above):
 

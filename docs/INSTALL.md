@@ -1,18 +1,17 @@
 # Owner operation, installation and recovery
 
 This build is an owner-operated prototype, not a universal firmware package.
-Read [current limits](../notes/STATUS.md) and [build/configuration](BUILD.md).
+Read [build/configuration](BUILD.md) and the open checks in the [roadmap](../notes/ROADMAP.md).
 Source publication supplies no ready-to-flash Icom image.
 
 ## Normal operation
 
-On MAIN 1.80 with head 1.27, start in dual watch with an idle FM
+Start in dual watch with an idle FM
 memory or VFO focused. Press **F-3 → APRS** to start APRS on that
 side. Its dial cycles three channels. The opposite dial stays stock.
 Tap the focused APRS half for Last Heard, AUTO and BEACON. Back returns
 to dual watch with APRS still running. Press APRS again on that side
-to exit and restore the previous memory or VFO. See the
-[receive-only checklist](TESTING-1.80.md) for controls and transfer.
+to exit and restore the previous memory or VFO.
 
 Boot, exit, moving sides and changing channels disarm AUTO. QUICK acts
 on the displayed selection and can arm AUTO or send a beacon. Only the
@@ -36,14 +35,14 @@ Use `tools/update_main.py` for MAIN and `tools/update_head.py` for the head.
 They run on Linux with no Wine or Windows, refuse unselected or protected
 writes, send only changed app blocks, and verify every frame acknowledgment and
 the closing image sum. Both native writers have installed MAIN and CONTROLLER
-on the bench radio. The Icom EXE is only the source of stock bytes; it is not run.
+on hardware. The Icom EXE is only the source of stock bytes; it is not run.
 
 Pass `--port` if your cable is not the default in `tools/update_probe.py`.
 Pin the artifact hash and preview the selection first. A dry run only sends the
 identity query and must report `selected: MAIN` and `protected_blocks_sent: 0`.
 
 ```sh
-candidate=work/patcher/platform-integrated-1.58.exe
+candidate=work/patcher/platform-integrated-X.XX.exe
 expected=$(sha256sum "$candidate" | cut -d' ' -f1)   # record this receipt
 python3 tools/update_main.py dry-run "$candidate" --expect-sha256 "$expected"
 ```
@@ -61,8 +60,8 @@ disarmed, with no RAM module loaded. A companion build (`--link-autoload`)
 starts a link module at boot: remove it with
 `python3 tools/link0.py unload --image <that build's autoload/link4.bin>`,
 which also stops the DTC and SCI4 (`dbg.py unload` only for other modules).
-The staged RAM entry utility (`target/modules/build/update-entry.bin`; from
-1.84 on it must be the message-aware build, SHA-256 `c82cb943…`) switches to
+The staged RAM entry utility (`target/modules/build/update-entry.bin`, the
+message-aware build) switches to
 the stock update listener without physical QUICK:
 
 ```sh
@@ -73,10 +72,10 @@ python3 tools/update_main.py readback "$candidate"        # --full for all 1 MiB
 ```
 
 If the head is not stock, pass `--from-head <installed CONTROLLER version>`.
-For a no-write remote round trip from 1.73 with the 1.27 head, use
-`python3 tools/update_main.py check-entry target/modules/build/update-entry.bin --from-head 1.27-000`.
-This checks the remote entry path. From 1.84 on, entry also requires an
-installed platform with a live receipt and that message-aware utility
+For a no-write remote round trip, use
+`python3 tools/update_main.py check-entry target/modules/build/update-entry.bin --from-head <installed CONTROLLER version>`.
+This checks the remote entry path. Entry also requires an installed platform
+with a known entry receipt and the message-aware utility
 ([gate](../notes/UPDATER.md#entering-update-mode-without-quick)). The
 physical QUICK drill below also tests the power-on key path.
 The transfer takes several minutes. If it is interrupted, the radio falls back
@@ -114,8 +113,7 @@ with the owner's TX authorization and dummy-load setup. Save evidence under
 
 Perform the no-write recovery drill in physical QUICK update mode with
 `python3 tools/update_probe.py`. Record the identities and verify that normal
-debug returns after reboot. The [status note](../notes/STATUS.md) tracks the
-releases that have passed this drill.
+debug returns after reboot.
 
 ## Stock restore and limits
 

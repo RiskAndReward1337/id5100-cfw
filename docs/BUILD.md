@@ -50,8 +50,8 @@ Local captures, IQ/audio files, codeplugs and dumps stay private too.
 
 `target/aprs_packet.c:aprs_config_default()` contains the owner example
 **NI7O-9**, destination AP5100, WIDE1-1 path, comment and symbol.
-`target/beacon_run.c` contains the compiled **144.390 MHz** channel and
-**180000 ms** interval. Change identity for your own authorized station and
+`target/aprs_channel.h` holds the **144.390 MHz** TX channel; the beacon
+interval is a saved setting (default in `target/settings/preferences.c`). Change identity for your own authorized station and
 review local frequency/path policy before transmitting. Tests include the
 NI7O golden vector; do not silently rewrite that fixed fixture into live data.
 The integrated build can include saved operator settings and Beacon Now.
@@ -65,17 +65,18 @@ make -C target/modules check
 make -C target/service check
 python3 -m unittest discover -s tests
 python3 -m unittest discover -s tools -p test_wirecodec.py
-python3 tools/target/build_integrated.py --trigger 1.58-E00 \
-  --persistent-settings --aprs-head-panel --manifest work/build-check/main.toml
-python3 tools/target/audit_integrated.py work/patcher/platform-integrated-1.58.exe
-python3 tools/controller/build_aprs_head.py work/patcher/platform-integrated-1.58.exe \
-  work/build-check/main.toml work/build-check/platform-panel-1.58.exe \
-  --head-trigger 1.25-000 --panel
+python3 tools/target/build_integrated.py --trigger X.XX-E00 \
+  --persistent-settings --aprs-head-panel --aprs-native-dial \
+  --manifest work/build-check/main.toml
+python3 tools/target/audit_integrated.py work/patcher/platform-integrated-X.XX.exe
+python3 tools/controller/build_aprs_head.py work/patcher/platform-integrated-X.XX.exe \
+  work/build-check/main.toml work/build-check/platform-head-X.XX.exe \
+  --head-trigger Y.YY-000 --panel --adl
 ```
 
-These triggers are an older example; the bench radio runs 1.86-E00. Add
-`--link-msg --link-autoload` for the companion profile, which embeds link4
-rx6 ([SETUP-v0.1](SETUP-v0.1.md)); omit them for standalone. For an installable candidate,
+Add `--link-msg --link-autoload --modchip-menu` for the companion profile,
+which embeds link4 ([Companion setup](COMPANION.md)), and build the head with
+`--menu-slots`; omit them for standalone. For an installable candidate,
 use explicit eight-byte triggers that differ from the installed versions of
 the CPUs being updated. Querying identity and flashing are separate,
 owner-coordinated actions. The builder forces a clean service/platform compile.
@@ -89,7 +90,7 @@ payload/RAM bounds. Its receipts are under `work/integrated-audit/`.
 Verify installer selection against the **actual complete radio identity**:
 
 ```sh
-python3 tools/patcher.py install-select work/patcher/platform-integrated-1.58.exe \
+python3 tools/patcher.py install-select work/patcher/platform-integrated-X.XX.exe \
   --identity M_VERSION,S_VERSION,F_VERSION,D_VERSION --expect MAIN
 ```
 
@@ -102,6 +103,5 @@ Follow [INSTALL.md](INSTALL.md) for owner flashing/recovery and acceptance.
 ## Persistence and rollback
 
 `build_integrated.py` links the private data-flash backend when
-`--persistent-settings` is supplied. One interval save has survived reboot
-on the owner's radio. Preserve matching artifacts and audit receipts for
+`--persistent-settings` is supplied. Saved settings have survived reboot on hardware. Preserve matching artifacts and audit receipts for
 [rollback](INSTALL.md#rollback).

@@ -1,7 +1,5 @@
 # SD / FAT — the card, the filesystem stack, and who owns it
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 How MAIN reaches the SD card, which purposes the layers serve, the
 asynchronous request model that owns the work, and what must be true before our
 code touches the card. Static evidence from `work/rx/` plus one live read on

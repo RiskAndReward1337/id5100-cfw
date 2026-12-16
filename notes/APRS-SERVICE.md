@@ -1,6 +1,6 @@
 # Integrated APRS service
 
-Current evidence: [STATUS](STATUS.md). Source: `target/service/` plus
+Source: `target/service/` plus
 `target/beacon_run.c`; tests in the same directory. The firmware stays C/RX
 assembly. The supported build is [platform-integrated](../patches/README.md).
 
@@ -65,7 +65,7 @@ clock/resource faults, stop-before-request and resume-after-release. Run
 `make -C target/service check`; host-only subset is `host-check`.
 
 Live baseline proves clock recovery, repeated TX/RX and RF-to-APRS-IS delivery;
-[STATUS](STATUS.md) records limits. Opposite-band gating, screen transition,
+Opposite-band gating, screen transition,
 GPS recovery, voice/mode changes and driving remain device checks. Private
 staged-packet freshness still uses the platform pass counter; external staging
 is not a production manual-beacon API. Saved settings/Beacon Now are roadmap

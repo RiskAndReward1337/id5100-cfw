@@ -1,7 +1,7 @@
 # Firmware source
 
 The active build is the **integrated MAIN service** in `service/`, not the
-older standalone fixed-beacon proof. Current status: [STATUS](../notes/STATUS.md).
+older standalone fixed-beacon proof.
 Full build/configuration/audit: [BUILD](../docs/BUILD.md).
 
 | Path | Purpose |

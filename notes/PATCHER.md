@@ -76,7 +76,7 @@ parser; no SD updater route is established. Do not invent a separate install
 path from those strings.
 
 MAIN marker/stock-restore and combined APRS installs have device evidence;
-current [STATUS](STATUS.md) states exactly what is qualified and deferred.
+the [roadmap](ROADMAP.md) lists what is still deferred.
 An offline patch report is not a flash/recovery receipt. Installation, MAIN
 selection against actual identity, physical owner action and independent RF
 acceptance remain separate checks. Never publish the rebuilt vendor EXE.

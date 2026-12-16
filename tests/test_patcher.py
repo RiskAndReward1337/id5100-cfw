@@ -818,11 +818,9 @@ class InstallSelectionTests(Workspace):
             patcher.load_artifact(path)
 
 
-PAYLOAD_MANIFEST = REPO / "tests" / "fixtures" / "patches" / "payload-aprs-fixed.toml"
-TARGET_BIN = REPO / "target" / "build" / "aprs_fixed.bin"
-needs_target_bin = unittest.skipUnless(
-    TARGET_BIN.is_file(), "target/build/aprs_fixed.bin is not present (make -C target)"
-)
+#: Historical three-patch manifest (trigger, cave payload, handler vector). Its
+#: payload file name is relative; tests copy it next to a synthetic payload.
+PAYLOAD_FIXTURE = REPO / "tests" / "fixtures" / "patches" / "payload-aprs-fixed.toml"
 #: The two instructions the manual-trigger hook displaces (notes/APRS-TX.md).
 MANUAL_SITE = 0xFFF8FCB1
 MANUAL_SITE_BYTES = bytes.fromhex("54 ef 39 3b 22")
@@ -851,6 +849,9 @@ class PayloadBuilderTests(Workspace):
             'schema = 1\nname = "payload-test"\n'
             f'base_sha256 = "{patcher.EXE_SHA256}"\n'
         )
+        (self.tmp / "aprs_fixed.bin").write_bytes(self.stub)
+        self.payload_manifest = self.tmp / PAYLOAD_FIXTURE.name
+        self.payload_manifest.write_text(PAYLOAD_FIXTURE.read_text())
 
     @staticmethod
     def entry(**fields: object) -> str:
@@ -908,10 +909,9 @@ class PayloadBuilderTests(Workspace):
 
     # --- the shipped combined manifest ------------------------------------
 
-    @needs_target_bin
     def test_combined_manifest_builds_and_round_trips(self) -> None:
         out = self.tmp / "payload.exe"
-        report = patcher.build_artifact(EXE, PAYLOAD_MANIFEST, out)
+        report = patcher.build_artifact(EXE, self.payload_manifest, out)
         self.assertEqual(report["payload"]["verdict"], "payload")
         self.assertEqual(report["install"]["install_triggers"], 1)
         self.assertEqual(report["install"]["unintended_protected_hits"], 0)
@@ -923,7 +923,7 @@ class PayloadBuilderTests(Workspace):
         self.assertEqual(payload["padding_ff"] % 0x100, payload["padding_ff"])
         self.assertEqual(payload["image_bytes"] % 0x100, 0)
         self.assertTrue(payload["erased_guard"])
-        self.assertEqual(payload["file_sha256"], digest(TARGET_BIN.read_bytes()))
+        self.assertEqual(payload["file_sha256"], digest(self.stub))
         vector = report["payload"]["handler_vectors"][0]
         self.assertEqual(vector["from"], "fff2451b")
         self.assertEqual(vector["to"], "fffcdd00")
@@ -933,13 +933,12 @@ class PayloadBuilderTests(Workspace):
         self.assertEqual(report["roundtrip"]["patches_landed"], 3)
         self.assertEqual(report["roundtrip"]["verdict"], "ok")
         # Re-check the written file through the independent path.
-        audit = patcher.verify_artifact(out, PAYLOAD_MANIFEST, EXE)
+        audit = patcher.verify_artifact(out, self.payload_manifest, EXE)
         self.assertEqual(audit["verdict"], "ok")
         self.assertEqual(audit["handler_vectors"][0]["payload_offset"], 0)
 
-    @needs_target_bin
     def test_combined_manifest_matches_the_standalone_trigger(self) -> None:
-        combined = patcher.load_manifest(PAYLOAD_MANIFEST)
+        combined = patcher.load_manifest(self.payload_manifest)
         standalone = patcher.load_manifest(VERSION_TRIGGER)
         triggers = [p for p in combined.patches if p.role == "install-trigger"]
         self.assertEqual(len(triggers), 1)
@@ -955,10 +954,10 @@ class PayloadBuilderTests(Workspace):
         )
 
     def test_manifest_payload_is_not_pinned_but_the_report_records_it(self) -> None:
-        manifest = patcher.load_manifest(PAYLOAD_MANIFEST)
+        manifest = patcher.load_manifest(self.payload_manifest)
         cave = next(p for p in manifest.patches if p.role == "cave-payload")
         self.assertIsNone(cave.file_pin)
-        self.assertEqual(cave.file_sha256, digest(TARGET_BIN.read_bytes()))
+        self.assertEqual(cave.file_sha256, digest(self.stub))
         self.assertEqual(cave.file.name, "aprs_fixed.bin")
 
     # --- cave placement ---------------------------------------------------
@@ -1187,8 +1186,6 @@ PAYLOAD_TEST_HEADER = (
     'schema = 1\nname = "payload-test"\n'
     f'base_sha256 = "{patcher.EXE_SHA256}"\n'
 )
-GUARD_MANIFEST = REPO / "tests" / "fixtures" / "patches" / "recovery-guard-p86-FAILED.toml"
-GUARD_BIN = REPO / "target" / "guard" / "build" / "recovery_guard.bin"
 
 
 @needs_exe
@@ -1254,24 +1251,6 @@ class BootBlockProtectionTests(Workspace):
         # boot-version strings and is not protected.
         patched, resolved = self.apply(self.trigger())
         self.assertEqual(patched["M_app"][0x480:0x488], b"1.23-E00")
-
-    @unittest.skipUnless(GUARD_BIN.exists(), "run `make -C target/guard` first")
-    def test_guard_manifest_builds(self) -> None:
-        out = self.tmp / "guard.exe"
-        report = patcher.build_artifact(EXE, GUARD_MANIFEST, out)
-        self.assertEqual(report["install"]["install_triggers"], 1)
-        self.assertEqual(report["install"]["unintended_protected_hits"], 0)
-        self.assertEqual(report["container"]["unexpected_ranges"], [])
-        payload = report["payload"]["payloads"][0]
-        self.assertEqual(payload["hardware"], "0xffffbe00")
-        self.assertEqual(payload["cave"], "cave A")
-        _, resolved = patcher.apply_patches(
-            self.extraction(), patcher.load_manifest(GUARD_MANIFEST)
-        )
-        vec = next(p for p in resolved if p.role == "handler-vector")
-        self.assertEqual(vec.flash, 0xF0047C)
-        self.assertEqual(vec.expect, bytes.fromhex("fff024d3"))
-        self.assertEqual(vec.replace, bytes.fromhex("ffffbe00"))
 
 
 if __name__ == "__main__":

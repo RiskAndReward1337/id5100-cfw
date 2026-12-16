@@ -7,7 +7,7 @@ longer matches the setting is a stale *fix* and stays refused.
 
 import unittest
 
-from tools.rx.gps_fix import (
+from tools.aprs.gps_fix import (
     AGE_SLOT_INVALID,
     AGE_VALUE_INVALID,
     AUX_INVALID,

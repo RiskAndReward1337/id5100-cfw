@@ -1,9 +1,6 @@
 #include "aprs_fixed.h"
-#include "aprs_lifecycle.h"
 #include "generated/fixed_beacon.h"
-#ifdef BEACON_DYNAMIC
-#include "beacon/packet_slot.h"
-#endif
+#include "service/packet_slot.h"
 
 typedef void (*handler_fn)(void);
 
@@ -27,16 +24,12 @@ extern void beacon_test_tone_stop(void);
 #endif
 static uint8_t read_low_ram(uint32_t address) __attribute__((noipa));
 static uint8_t read_low_ram(uint32_t address) { return MMIO8(address); }
-#ifdef BEACON_BUILD
 #define BEACON_COMMAND MMIO8(0x0001c440u)
-#endif
 #define TPU3_TGRA MMIO16(APRS_TPU3_TGRA_ADDRESS)
 #define TPU8_TGRA MMIO16(APRS_TPU8_TGRA_ADDRESS)
 #define HALF_FLAG MMIO8(0x0000d529u)
 #define IRQ_FLAG MMIO8(0x00008707au)
-#ifdef BEACON_DYNAMIC
 #define PACKET_SLOT ((volatile struct aprs_packet_slot *)&MMIO8(APRS_SLOT_ADDR))
-#endif
 #define TX_REQUEST_FLAGS MMIO32(0x00011ff0u)
 #define TX_PATH_STATE MMIO8(0x00012422u)
 #define SCHEDULER_MODE MMIO8(0x0001400cu)
@@ -144,11 +137,7 @@ static void disarm(volatile struct aprs_state *state)
     TPU8_TGRA = state->saved_tgra;
 }
 
-#ifdef BEACON_BUILD
 __attribute__((section(".text.isr"), used))
-#else
-__attribute__((section(".text.entry"), used))
-#endif
 void aprs_tgi3a_entry(void)
 {
     volatile struct aprs_state *state = APRS_STATE;
@@ -156,17 +145,13 @@ void aprs_tgi3a_entry(void)
     unsigned i;
     const uint8_t *symbols = aprs_fixed_symbols;
     unsigned limit = APRS_FIXED_SYMBOL_COUNT;
-#ifdef BEACON_DYNAMIC
     if (state->band & 0x80u) {
         symbols = (const uint8_t *)&MMIO8(APRS_SLOT_PACKED);
         limit = (PACKET_SLOT->magic == APRS_SLOT_MAGIC) ? PACKET_SLOT->symbols : 0;
         if (limit > APRS_SYMBOL_MAX) limit = 0;
     }
-#endif
     if (
-#ifdef BEACON_BUILD
         MMIO32(0x1c000u) != 0x4e49374fu ||
-#endif
         state->magic != APRS_MAGIC || !state->active ||
         state->symbol_count == 0 || state->symbol_count > limit ||
         state->symbol_index > state->symbol_count) {
@@ -214,7 +199,6 @@ static int stock_tx_keyed(uint8_t band)
            (read_low_ram(0x0000065cu) & 0x80u) != 0 && MMIO8(0x11fddu) == 0;
 }
 
-#ifdef BEACON_BUILD
 #define API_RECORD ((volatile struct beacon_api *)&MMIO8(BEACON_API_ADDR))
 #define API_ADDR(fn) ((uint32_t)(uintptr_t)(fn))
 /* Published before PLAT_MAGIC, so a module that can read the record can call
@@ -224,11 +208,7 @@ static void publish_api(void)
     volatile struct beacon_api *api = API_RECORD;
     api->magic = 0;
     api->rev = BEACON_API_REV;
-#ifdef BEACON_DYNAMIC
     api->flags = BEACON_API_DYNAMIC;
-#else
-    api->flags = 0;
-#endif
     api->fixed_begin = API_ADDR(&aprs_fixed_begin);
     api->ready = API_ADDR(&aprs_dynamic_ready);
     api->begin = API_ADDR(&aprs_dynamic_begin);
@@ -243,23 +223,15 @@ void aprs_beacon_reset(void)
     unsigned i;
     for (i = 0; i < sizeof(struct aprs_state); ++i) p[i] = 0;
     BEACON_COMMAND = 0;
-#ifdef BEACON_DYNAMIC
     PACKET_SLOT->magic = 0;
-#endif
-#ifdef BEACON_AUTO
     MMIO32(0x1c310u) = 0;   /* the autonomous runner is always disarmed at boot */
-#endif
     publish_api();
 }
-#endif
 
-#ifdef BEACON_DYNAMIC
 /* Only the host can publish the slot. Recheck policy and snapshot at PTT;
  * an allowed packet may never turn into a stale/no-fix transmission. */
-#ifdef INTEGRATED_BUILD
 #include "aprs_gps.h"
 static uint8_t live_gps_read8(uint32_t a) { return MMIO8(a); }
-#endif
 static int packet_ready_kind(int check_live, int allow_message)
 {
     volatile struct aprs_packet_slot *p = PACKET_SLOT;
@@ -288,13 +260,7 @@ static int packet_ready_kind(int check_live, int allow_message)
          * the fingerprint.  What must still hold is that this frame is still true:
          * both snapshots pass the shared predicate with the same provenance and the
          * live position container is unchanged. */
-#ifdef INTEGRATED_BUILD
         if (!aprs_gps_snapshot(&live, live_gps_read8)) return 0;
-#else
-        live.state=MMIO8(0x13909u); live.mode=MMIO8(0x13b7eu);
-        live.age_slot=MMIO8(0x13b7fu); live.age_hi=MMIO8(0x13b80u); live.age_lo=MMIO8(0x13b81u);
-        for (i=0; i<12; ++i) { live.record[i]=MMIO8(0x13b8au+i); live.configured[i]=staged.configured[i]; }
-#endif
         if (aprs_position_verdict(&live,p->manual_policy,&manual_live)!=APRS_ALLOWED ||
             manual_live!=manual_staged) return 0;
         for (i=0; i<12; ++i) if (live.record[i]!=staged.record[i]) return 0;
@@ -341,28 +307,11 @@ int aprs_dynamic_begin(uint8_t band)
     return dynamic_begin(band, 1, 0);
 }
 
-#ifdef INTEGRATED_BUILD
 /* Integrated runner only: it just published a coherent live fix this tick. */
 int aprs_dynamic_begin_fresh(uint8_t band)
 {
     return dynamic_begin(band, 0, 1);
 }
-#endif
-#else
-/* A fixed-only build has no staged packet: both API entries refuse. */
-__attribute__((used))
-int aprs_dynamic_ready(void)
-{
-    return 0;
-}
-
-__attribute__((used))
-int aprs_dynamic_begin(uint8_t band)
-{
-    (void)band;
-    return 0;
-}
-#endif
 
 static int analog_audio_gate(void)
 {
@@ -414,9 +363,7 @@ void aprs_ptt_poc_step(void)
     volatile struct aprs_state *state = APRS_STATE;
     uint8_t band;
     uint8_t count;
-#ifdef BEACON_DYNAMIC
     uint8_t dynamic = 0;
-#endif
 
     if (state->magic != APRS_MAGIC) {
         state->active = 0;
@@ -430,7 +377,6 @@ void aprs_ptt_poc_step(void)
         state->magic = APRS_MAGIC;
     }
 
-#ifdef BEACON_BUILD
     /* A single command arms one operator-held interval; no boot-time or
      * periodic beacon. Abort never calls a PTT function. */
     if (BEACON_COMMAND == 0xffu) {
@@ -438,7 +384,6 @@ void aprs_ptt_poc_step(void)
         poc_fault(state, APRS_POC_ARM);
         return;
     }
-#endif
     if (state->lifecycle_phase == APRS_POC_FAULT)
         return;
 
@@ -471,8 +416,6 @@ void aprs_ptt_poc_step(void)
         if (SCHEDULER_MODE != 0 || !analog_audio_gate() || !tone_idle())
             return;
 
-#ifdef BEACON_BUILD
-#ifdef BEACON_DYNAMIC
         dynamic = BEACON_COMMAND == 0xa6u;
         if (dynamic && !packet_ready(1)) {
             BEACON_COMMAND = 0;
@@ -480,11 +423,7 @@ void aprs_ptt_poc_step(void)
             return;
         }
         if (!dynamic && BEACON_COMMAND != 0xa5u) return;
-#else
-        if (BEACON_COMMAND != 0xa5u) return;
-#endif
         BEACON_COMMAND = 0;  /* consume exactly once before any hardware call */
-#endif
         state->lifecycle_phase = APRS_POC_STREAM; /* own subsequent teardown */
         STOCK_TONE_START(1);
         if (TONE_ID != 1u || (DACR & 0x80u) == 0 ||
@@ -494,9 +433,7 @@ void aprs_ptt_poc_step(void)
             return;
         }
         if (!(
-#ifdef BEACON_DYNAMIC
             dynamic ? aprs_dynamic_begin(band) :
-#endif
             aprs_fixed_begin(band))) {
             poc_fault(state, APRS_POC_ARM);
             return;
@@ -577,121 +514,3 @@ void aprs_fixed_abort(void)
     TPU8_TGRA = state->saved_tgra;
     irq_restore(psw);
 }
-
-/* ------------------------------------------------------------------------- */
-/* Fail-closed radio glue.  The unresolved stock actions are callbacks, not
- * blind MMIO.  Integration replaces this table (or the individual callbacks)
- * only after the static/bench questions in notes/APRS-TX.md
- * are settled.  With the table as-is, GATE is false and the beacon never keys.
- */
-static int glue_gate(void *ctx)
-{
-    (void)ctx;
-    return 0;
-}
-
-static int glue_band(void *ctx)
-{
-    (void)ctx;
-    return 0;
-}
-
-static int glue_request_tx(void *ctx)
-{
-    (void)ctx;
-    return 0;
-}
-
-static int glue_tx_request_pending(void *ctx)
-{
-    (void)ctx;
-    return (TX_REQUEST_FLAGS & 0x06u) != 0;
-}
-
-static int glue_tx_keyed(void *ctx)
-{
-    const struct aprs_lifecycle *lc = (const struct aprs_lifecycle *)ctx;
-    return lc != 0 && stock_tx_keyed(lc->band);
-}
-
-static int glue_tx_lost(void *ctx)
-{
-    (void)ctx;
-    return APRS_STATE->tx_lost != 0;
-}
-
-static int glue_start_tone(void *ctx, uint32_t duration_ms)
-{
-    (void)ctx;
-    (void)duration_ms;
-    /* Unresolved: the integration must call stock FUN_FFF03264(id,1,dur)
-     * after the gate proves FFF1B11B()==0 and the ACFC/0x12429 condition.
-     * There is no unmute API and no PG3 write here. */
-    return 0;
-}
-
-static void glue_stop_tone(void *ctx)
-{
-    (void)ctx;
-    /* Unresolved: guarded stock stop FUN_FFF03212 / FUN_FFF246B5. */
-}
-
-static int glue_arm(void *ctx, uint8_t band)
-{
-    (void)ctx;
-    return aprs_fixed_begin(band);
-}
-
-static int glue_is_armed(void *ctx)
-{
-    (void)ctx;
-    return APRS_STATE->magic == APRS_MAGIC && APRS_STATE->active != 0;
-}
-
-static int glue_is_done(void *ctx)
-{
-    (void)ctx;
-    return APRS_STATE->done != 0;
-}
-
-static uint32_t glue_isr_count(void *ctx)
-{
-    (void)ctx;
-    return APRS_STATE->isr_count;
-}
-
-static void glue_abort(void *ctx)
-{
-    (void)ctx;
-    aprs_fixed_abort();
-}
-
-static void glue_unkey(void *ctx)
-{
-    (void)ctx;
-    /* Unresolved on purpose: never write 0x11FF0 or call FFF44506(0) here. */
-}
-
-static uint32_t glue_now_ms(void *ctx)
-{
-    (void)ctx;
-    return 0;
-}
-
-const struct aprs_lifecycle_ops aprs_radio_glue_ops = {
-    .gate = glue_gate,
-    .band = glue_band,
-    .request_tx = glue_request_tx,
-    .tx_request_pending = glue_tx_request_pending,
-    .tx_keyed = glue_tx_keyed,
-    .tx_lost = glue_tx_lost,
-    .start_tone = glue_start_tone,
-    .stop_tone = glue_stop_tone,
-    .arm = glue_arm,
-    .is_armed = glue_is_armed,
-    .is_done = glue_is_done,
-    .isr_count = glue_isr_count,
-    .abort = glue_abort,
-    .unkey = glue_unkey,
-    .now_ms = glue_now_ms,
-};

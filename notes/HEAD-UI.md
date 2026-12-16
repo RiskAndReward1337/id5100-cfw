@@ -238,7 +238,7 @@ that simulation.
 ## Reproduction
 
 `tools/menu_tree.py`, `tools/menu_watch.py`, `tools/controller/` reports and
-`tools/ghidra_decompile.py` operate on owner-local images/exports. All generated
+`research/main/ghidra_decompile.py` operate on owner-local images/exports. All generated
 listings/screens/dumps stay under ignored `work/`. Full early investigation
 notes are recoverable from source history preceding their consolidation.
 

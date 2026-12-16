@@ -1,6 +1,6 @@
 # Technical notes
 
-Start with [STATUS](STATUS.md), [ROADMAP](ROADMAP.md) and the
+Start with [ROADMAP](ROADMAP.md) and the
 [architecture map](../OVERVIEW.md). Build, install and development guides are in
 [docs](../README.md#start-here). One topic per note; update facts in place.
 Older text is in Git history, not an archive folder.
@@ -14,7 +14,7 @@ Older text is in Git history, not an archive folder.
 | Transmit path and ABI | [APRS-TX](APRS-TX.md) | Repeatable per-build RF receipts |
 | Receive tap and demodulator | [APRS-RX](APRS-RX.md) | Sustained mixed voice/TX/RX load |
 | Measured GPS | [GPS-LIVE](GPS-LIVE.md) | Loss/recovery and driving |
-| Side ownership, knob, temporary FM and channel banks | [APRS-DIAL](APRS-DIAL.md) | [A/B bench checks](../docs/TESTING-1.80.md) |
+| Side ownership, knob, temporary FM and channel banks | [APRS-DIAL](APRS-DIAL.md) | A/B dial ownership, restoration and menus on both sides |
 | Screens, controls, Last Heard, module ABI | [APRS-UI](APRS-UI.md) | TX-time screen transition; range/bearing |
 | Settings journal and stock EEPROM map | [SETTINGS-STORAGE](SETTINGS-STORAGE.md) | Other fields, corruption, interrupted writes |
 | Debug link and recovery | [DEBUG-CHANNEL](DEBUG-CHANNEL.md) | Cable/disconnect soak |
@@ -33,17 +33,18 @@ and driving.
 ## Reference findings
 
 Image-specific static and live research. These are not operating
-instructions or hardware authorization; current limits come from STATUS.
+instructions or hardware authorization; open checks are in the roadmap.
 
 | Note | Contents |
 |---|---|
 | [FIRMWARE-ARCH](FIRMWARE-ARCH.md) | Ghidra import, peripherals, pins, tasks, TX/GPS/PTT traces |
 | [TARGET-CODE](TARGET-CODE.md) | Caves, word order, calling conventions, linker constraints |
-| [SETUP-v0.1](../docs/SETUP-v0.1.md) | Companion setup: link4 rx6 RAM, link2 autoload and standalone paths, open checks |
+| [Companion setup](../docs/COMPANION.md) | Companion and standalone profiles, wiring, XIAO, grants, measurements |
 | [ID5100RX](../hardware/xiao-kiss/README.md) | XIAO app: BLE KISS, Wi-Fi page, OTA, trust boundary |
 | [HARDWARE](HARDWARE.md) | CPU and part inventory, MAIN debug pads (CP317–CP327), [XIAO ESP32-C5 wired test](HARDWARE.md#xiao-esp32-c5-wired-test) |
+| [Research tools](../research/README.md) | Ghidra and static-analysis scripts behind these findings |
 | [MODCHIP-PLAN](MODCHIP-PLAN.md) | Standalone and companion releases, RAM budget, switched power and USB service |
-| [LINK](LINK.md) | MAIN to XIAO SCI4 link: framing, mirror, link0–link4 modules, boot-loaded link2, remote input |
+| [LINK](LINK.md) | MAIN to XIAO SCI4 link: framing, mirror, the link module's generations, boot-loaded link, remote input |
 | [PATCHER](PATCHER.md) | Manifest roles, validation, active entry point |
 | [MAIN-LINK](MAIN-LINK.md) | MAIN↔head framing, shared store, inbound field map |
 | [SD-FAT](SD-FAT.md) | Task-owned asynchronous file jobs |

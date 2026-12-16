@@ -1,6 +1,6 @@
 # Platform and debug transport
 
-Current [state](STATUS.md), [architecture/RAM map](../OVERVIEW.md).
+[Architecture/RAM map](../OVERVIEW.md).
 Source: `target/platform/`, host `tools/dbg.py`; recovery/watchdog host tests
 live beside the code. This note describes contracts, not device authorization.
 

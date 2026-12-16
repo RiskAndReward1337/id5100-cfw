@@ -5,7 +5,7 @@ ESP-IDF application for a Seeed XIAO ESP32-C5 wired to the
 BLE KISS TNC for APRSdroid, a Wi-Fi map and heard list, the relay for the
 head-screen mirror and web input, and it updates itself over Wi-Fi.
 **Setup, the three MAIN link paths and acceptance checks:
-[SETUP-v0.1](../../docs/SETUP-v0.1.md).** This page covers the XIAO itself.
+[Companion setup](../../docs/COMPANION.md).** This page covers the XIAO itself.
 
 | MAIN side | Link | What this app does with it |
 |---|---|---|
@@ -68,7 +68,7 @@ the display block, and the page paints the renderer's framebuffer (polled
 every 50 ms). Hard keys need only the mirrored screen class. Taps need the
 renderer to decode them. Time web input end to end with
 `python3 tools/tap_latency.py --xiao <xiao-ip>`. Steps:
-[SETUP-v0.1](../../docs/SETUP-v0.1.md#5-renderer).
+[Companion setup](../../docs/COMPANION.md#5-renderer).
 
 Update with `hardware/xiao-kiss/ota.sh <xiao-ip> [image.bin]`. It pushes the
 image and waits for the new slot to report in. A new image boots pending.
@@ -105,11 +105,11 @@ make -C hardware/xiao-kiss host-check        # framing, link0-4 models, messagin
 ```
 
 The matching MAIN module (link4 rx6) is built with `make -C target/modules`
-([SETUP-v0.1](../../docs/SETUP-v0.1.md#3-build-rx6)).
+([Companion setup](../../docs/COMPANION.md#3-build-rx6)).
 
 ## XIAO-specific checks
 
-The system acceptance list is in [SETUP-v0.1](../../docs/SETUP-v0.1.md#7-verify).
+The system acceptance list is in [Companion setup](../../docs/COMPANION.md#7-verify).
 These checks cover the XIAO alone:
 
 1. Keep AUTO off. The XIAO advertises ID5100RX with the expected

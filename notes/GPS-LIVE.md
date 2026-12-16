@@ -1,7 +1,5 @@
 # Live GPS adapter correction
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 **1.38 corrects the GPS input path; 1.37 read the wrong position source.**
 The owner reported nine satellites and a locked GPS screen. Live RAM showed
 source `13909=1`, receiver flags `14D00=B8`, and changing valid coordinates in
@@ -36,7 +34,7 @@ builds; their state/mode predicate is not the live receiver contract.
 Verification: native cache-to-packet comparison and dedicated tests cover
 source versus validity, expiry, coherence, range/hemisphere, rounding/carry and
 omitted altitude. Measured-position RF-to-APRS-IS delivery is now evidenced in
-[STATUS](STATUS.md); old build receipt counts are not current release gates.
+the roadmap; old build receipt counts are not current release gates.
 
 The encoder record is degrees + thousandths-of-minute and hemisphere. The
 legacy 13B8A/13B8E record may be manual/stale even while receiver coordinates

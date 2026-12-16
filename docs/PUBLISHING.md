@@ -1,8 +1,9 @@
 # Publishing source to GitHub
 
 Publishing the research/source repository and releasing generally usable radio
-firmware are separate gates. [STATUS.md](../notes/STATUS.md) lists evidence
-and gaps; [ROADMAP.md](../notes/ROADMAP.md) keeps unfinished features visible.
+firmware are separate gates. [ROADMAP.md](../notes/ROADMAP.md) keeps open checks
+and unfinished features visible. What is installed on the owner's radios,
+install receipts and private artifact hashes are never published.
 
 ## What belongs in the repository
 

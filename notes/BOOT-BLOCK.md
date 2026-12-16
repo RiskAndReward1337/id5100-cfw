@@ -1,7 +1,5 @@
 # MAIN boot block and the recovery rule
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 MAIN's top 16 KiB (`0xFFFFC000–0xFFFFFFFF`) is a resident boot block: `Reset`,
 an update server, and the FCU flash driver. The stock updater never rewrites
 it during an update with matching boot bytes. The instruction traces below

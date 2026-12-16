@@ -1,7 +1,6 @@
 # Contributing
 
-Read [README.md](README.md), [current status](notes/STATUS.md) and the
-[architecture map](OVERVIEW.md). Agents also follow [AGENTS.md](AGENTS.md).
+Read [README.md](README.md) and the [architecture map](OVERVIEW.md). Agents also follow [AGENTS.md](AGENTS.md).
 The [roadmap](notes/ROADMAP.md) is the single work order.
 
 ## Work without hardware first
@@ -16,7 +15,9 @@ python3 -m unittest discover -s tools -p test_wirecodec.py
 make -C target/ui check
 make -C target/platform host-check
 make -C target/service host-check
-make -C target host-check
+make -C target check
+make -C target/modules check
+make -C hardware/xiao-kiss host-check
 python3 tools/check_repo.py
 ```
 
@@ -33,8 +34,9 @@ requirement to run the standard host suite.
   private material. Preserve the existing working path.
 - Separate source/static inference, host tests, live device state, RF decode
   and APRS-IS delivery. None substitutes for the others.
-- Put current facts in `notes/STATUS.md`, work order in `notes/ROADMAP.md`,
-  addresses/contracts in `OVERVIEW.md`, and one topic's evidence in its note.
+- Work order goes in `notes/ROADMAP.md`, addresses/contracts in `OVERVIEW.md`,
+  and one topic's evidence in its note. Installed versions, install receipts
+  and private artifact hashes stay out of git (`work/private-notes/`).
   Update a note in place; don't append a new status page every session.
 - A claim about a stock display/control path needs live evidence before reuse.
   No unqualified DR/DPRS handler calls or head firmware changes.

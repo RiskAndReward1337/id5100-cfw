@@ -2,7 +2,7 @@
 #define INTEGRATED_BUILD
 void aprs_run_step(void);
 #define main legacy_fixture_tests
-#include "../beacon/test_beacon.c"
+#include "test_beacon.c"
 #undef main
 uint8_t aprs_channel;
 uint8_t aprs_owner;

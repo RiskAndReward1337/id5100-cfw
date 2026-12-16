@@ -1,4 +1,5 @@
 # Historical regression fixture; not a supported install manifest.
+# Tests copy it next to a synthetic aprs_fixed.bin; the real module is gone.
 schema = 1
 name = "payload-aprs-fixed"
 description = """
@@ -21,7 +22,7 @@ reason = "complete MAIN version field: select MAIN when the radio reports stock 
 [[patch]]
 image = "M_app"
 at = "0xfffcdd00"
-file = "../../../target/build/aprs_fixed.bin"
+file = "aprs_fixed.bin"
 role = "cave-payload"
 reason = "fixed-beacon module in verified cave A, padded to one 256-byte flash unit"
 

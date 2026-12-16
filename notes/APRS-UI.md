@@ -1,6 +1,6 @@
 # Native APRS screen and controls
 
-Current [status](STATUS.md); implementation `target/ui/`, dashboard adapter
+Implementation `target/ui/`, dashboard adapter
 `target/modules/dashboard/dashboard.c`, page composition in
 `target/service/integrated.c`. Firmware remains MAIN C/assembly; no head patch.
 

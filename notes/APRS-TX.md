@@ -1,7 +1,7 @@
 # APRS transmit path and ABI
 
 Source: `aprs_packet.c`, `aprs_fixed.c`, `rx_target.c`, `beacon_run.c`.
-Current [service](APRS-SERVICE.md), [GPS](GPS-LIVE.md), [evidence](STATUS.md).
+Current [service](APRS-SERVICE.md), [GPS](GPS-LIVE.md).
 Addresses below are hexadecimal for the pinned stock E8 MAIN image.
 
 ## Proven stock route
@@ -41,8 +41,8 @@ called app handlers use normal ABI. Verify each trampoline and replay.
 | FFF44B2B | stock keyed evaluator; consumes handshake, not a pure read |
 | FFF242CD / FFF24628 / FFF246B5 | stock tone transport; retain stock sequencing |
 
-Reproduce ABI evidence with `tools/rx/glue_abi.py` and
-`tools/rx/tx_request_acceptance.py` over private listings. Older manual/CI-V
+Reproduce ABI evidence with `research/main/glue_abi.py` and
+`research/main/tx_request_acceptance.py` over private listings. Older manual/CI-V
 trigger experiments were not the current permanent service contract.
 
 ## Packet and sample path

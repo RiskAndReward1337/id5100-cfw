@@ -7,16 +7,22 @@ analog APRS behavior. This is independent experimental work.
 ## Orient before acting
 
 1. Read `OVERVIEW.md` first for addresses, ABI, traps and boundaries.
-2. Read `notes/STATUS.md` for the current checkpoint/evidence and
-   `notes/ROADMAP.md` for the work order. `README.md` is the human entry point;
-   `notes/README.md` indexes evidence and maps components to remaining checks.
+2. Read the private checkpoint `work/private-notes/STATUS.md` (ignored, local
+   only) and `notes/ROADMAP.md` for the work order. `README.md` is the human
+   entry point; `notes/README.md` indexes evidence and topics.
 3. Inspect `git status`, actual artifacts and any active resource owner before
    editing or using hardware. Old notes, pane names and build versions are
    historical evidence, not current ownership or device identity.
 
-Update facts in place: status in STATUS, priorities in ROADMAP, technical
-contracts in OVERVIEW (~150 lines, no dates/changelog/war stories), one topic
-per evidence note. Keep static inference, host checks, live RAM, RF decoding
+This repository is public. What is installed on the owner's radios (MAIN,
+head and XIAO versions, which unit runs what), install receipts, private
+artifact hashes and per-build test runbooks go in `work/private-notes/`, never
+in git. Public docs describe features, build profiles, contracts and open
+checks without naming installed versions.
+
+Update facts in place: checkpoint in the private STATUS, priorities in
+ROADMAP, technical contracts in OVERVIEW (~150 lines, no dates/changelog/war
+stories), one topic per evidence note. Keep static inference, host checks, live RAM, RF decoding
 and APRS-IS evidence distinct. Do not repeat obsolete acceptance gaps as current.
 
 ## Hardware and firmware rules

@@ -15,7 +15,7 @@ proof of use: this image is full of sign-extended negative constants such as
 0xFFFFB97C (-0x4684), and the tone/sine tables are full of 0xFFFFxxxx values.
 The report separates "clean" from "review" so the tool does not overclaim.
 
-Usage (after tools/rx/rx_analyze.py has written work/rx exports):
+Usage (after research/main/rx_analyze.py has written work/rx exports):
 
     python3 tools/target/scan_caves.py
     python3 tools/target/scan_caves.py --min-size 512 --json work/target/caves.json

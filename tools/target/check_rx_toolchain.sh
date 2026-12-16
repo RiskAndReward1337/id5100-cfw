@@ -90,7 +90,7 @@ for f in work/images/M_app.bin work/rx/M_app.lst work/rx/M_app.functions.tsv wor
     if [[ -f "$root/$f" ]]; then
         say "$f" "$(stat -c '%s bytes' "$root/$f")"
     else
-        say "$f" "missing (run tools/rx/rx_analyze.py)"
+        say "$f" "missing (run research/main/rx_analyze.py)"
     fi
 done
 

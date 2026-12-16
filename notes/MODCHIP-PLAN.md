@@ -1,7 +1,6 @@
 # Standalone and companion firmware
 
-Design proposal for the ID-5100. [Current status](STATUS.md) records what is
-installed. [Link protocol](LINK.md) covers the RAM experiment. The hardware
+Design proposal for the ID-5100. [Link protocol](LINK.md) covers the RAM experiment. The hardware
 below is a design to qualify, not an installation pinout.
 
 ## Preserve the existing radio

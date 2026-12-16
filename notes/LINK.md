@@ -131,9 +131,11 @@ out="$PWD/work/duplex"
 mkdir -p "$out"
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DLINK_DUPLEX \
   hardware/xiao-kiss/test_link.c -o "$out/test" && "$out/test"
-make -C target/modules BUILD="$out/quiet" "$out/quiet/link1.bin"
-python3 tools/link0.py status --image "$out/quiet/link1.bin"
 ```
+
+Only link4 is a module build target now; the XIAO host tests still compile
+each older generation (`LINK_DUPLEX`, `LINK_MSG`, `LINK_INPUT`) from
+`link0.c` to check peer compatibility.
 
 The revised 2,952-byte build starts in **quiet** mode. Commands replace
 `status` above. Each uses RTS05 briefly and requires the same local image.
@@ -281,9 +283,8 @@ sent, failed, rejected and reasons. Only a returning ACK proves delivery.
   BUSY backoff, expiry and the quiet stop.
 - `tests/test_link_loader.py`: mailbox invalidation order.
 
-**Builds.** Isolated, not installed:
-- `make -C target/modules BUILD=… …/link2.bin` builds the 3,624-byte
-  module, ending at `1DE28`.
+**Builds:**
+- link2 was a 3,624-byte module ending at `1DE28` (no longer a build target).
 - `firmware.mk EXTRA_CPPFLAGS=-DLINK_MSG` builds the resident at 57,456
   bytes against 54,780 without it. RX `.bss` is unchanged.
 - ESP-IDF builds the XIAO firmware with `PHONE_MSG_TX` 0 and 1.
@@ -295,20 +296,17 @@ sent, failed, rejected and reasons. Only a returning ACK proves delivery.
 - An ACK round trip with a second station.
 - DISARM and PTT cancellation on the radio.
 - `update-entry` after `unload` with the mailbox live.
-- Building a 1.84 candidate through `build_integrated.py` without
-  overwriting the 1.83 release outputs.
 
-## Boot-loaded link (link2 in 1.85, link4 from 4f44deb)
+## Boot-loaded link
 
-**From `4f44deb`, `--link-autoload` embeds link4 rx6**, not link2. The image
+**`--link-autoload` embeds link4** (it embedded link2 before `4f44deb`). The image
 may run to `0x1E448` (link4's transmit buffer); the loader clears the rest
 of the window, copies and verifies, sets PROBE and publishes the pointer.
 `embed_link.py` and `audit_integrated.py` refuse an image whose
 `_remote_grant`, `_rin` or `_link_mode` bytes are nonzero, so remote input
 starts off until `tools/link0.py remote-auth`; the audit also checks the
-TXI4 DTC vector. MAIN 1.86-E00, built this way, embeds rx6 byte for byte
-(`b5b40bf7…`) and is installed on the bench radio ([STATUS](STATUS.md)).
-The text below describes link2 as it shipped in 1.85.
+TXI4 DTC vector. The text below describes the original link2 autoload; the
+loader contract is unchanged.
 
 The optional `--link-msg --link-autoload` profile packages the matching
 link2 binary as flash data. The service copies it into the existing module
@@ -405,7 +403,7 @@ rising edge with TIE already set: writing TDR before TIE lost that edge
 live, about once in 20-40 frames, even with interrupts masked (rx4). Setting
 TIE while TDRE is already 1 raised no TXI in any snapshot; the second IR
 clear discards one if it ever does. rx5 ran 1,579 frames live without a
-stall (STATUS); the earlier builds stalled within 21 and 38. Each frame ends with TIE, IEN0,
+stall; the earlier builds stalled within 21 and 38. Each frame ends with TIE, IEN0,
 ISELR and IR cleared in that order. With DISEL 0 and IPR 0 the completion
 request never reaches the CPU.
 
@@ -506,7 +504,7 @@ mid-frame or stop with one byte left; the test checks the exact wire bytes,
 that the CPU never writes TDR while the DTC owns a frame, and that nothing
 moves after an abort.
 
-Live so far (STATUS): three loads stepped up, sent 10, 254 and 38 DTC
+Live so far: three loads stepped up, sent 10, 254 and 38 DTC
 frames, and stalled on the lost TXI edge above (the third with the masked
 TDR-then-TIE kick); fallback recovered every time. rx5 (TIE first) sent
 1,579 frames with no stall or fallback, and the XIAO → MAIN return path ran

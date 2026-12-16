@@ -1,0 +1,256 @@
+# Companion (modchip) setup
+
+The companion profile links MAIN to a Seeed XIAO ESP32-C5 wired to the MAIN
+debug pads. MAIN embeds the link module (link4) and starts it quiet at boot.
+Received APRS reaches APRSdroid over BLE KISS and the XIAO's Wi-Fi page.
+During a timed grant the link steps up to 153,600 baud and carries a live
+head-screen mirror plus web touch and key control; a PC renderer draws the
+screen. MENU > Modchip on the radio shows the link and grants or revokes
+remote control.
+
+This is alpha hardware for people who already build and flash this
+firmware, not a general release. Read the
+[power warning](#power-the-alpha-limit) before wiring one in. Open items are
+in the [roadmap](../notes/ROADMAP.md#1-companion-modchip).
+
+## Profiles
+
+| Profile | Built with | Needs | Gives you |
+|---|---|---|---|
+| **Companion** | `--link-msg --link-autoload --modchip-menu` | XIAO; PC renderer with your head image for the mirror and taps | Received APRS and opt-in phone messaging, MENU > Modchip, and a screen mirror with web touch/HOME/DR/MENU/QUICK at 153,600 while granted |
+| **Standalone** | none of those flags | Nothing | APRS on the radio. SCI4 untouched. Use it when no XIAO is wired. |
+
+Remote input is off at boot. Only a debug-cable `remote-auth` or the grant on
+MENU > Modchip turns it on; the embedder and the audit refuse an image that
+starts granted.
+
+**The renderer is required for the mirror and for touch.** The XIAO only
+relays MAIN's 0x444-byte display block. `tools/headsim/live.py` runs on a PC
+on the same LAN. It paints the block through **your own copy of a supported head
+firmware image** under Unicorn (`work/venv`, Unicorn 2.1.4, see
+[DEVELOPMENT](DEVELOPMENT.md)), posts the pixels back, and decodes taps
+against the current screen. Without it the page still shows the heard list
+and map, and hard keys still work once a screen class is known. The head
+panel stays blank and taps go undecoded.
+
+## Parts
+
+- Seeed XIAO ESP32-C5 with its **external antenna attached**. BLE failed to
+  connect without it.
+- Three wires to the MAIN debug pads, plus a USB-C cable and supply for the XIAO.
+- RTS05 programming cable on the DATA jack, for MAIN installs, debug-cable
+  grants and RAM loads during development.
+- Your official E8 updater EXE ([BUILD](BUILD.md)) and your head image for the
+  renderer. Both are private inputs.
+
+## Wiring
+
+Pad locations and meter checks: [MAIN debug pads](../notes/HARDWARE.md#main-debug-pads-cp317cp327).
+
+| MAIN pad | Signal | XIAO pin |
+|---|---|---|
+| CP317 | GND | GND |
+| CP322 | P04 TxD4 (MAIN → XIAO) | D7 (GPIO12, UART1 RX) |
+| CP326 | P05 RxD4 (XIAO → MAIN) | D6 (GPIO11), open-drain, driven only while replying |
+
+Leave CP327 (3.3 V) unconnected. Do not power the XIAO from radio pads.
+
+## Power: the alpha limit
+
+The XIAO is powered from USB, and the off state is not qualified. With the
+XIAO powered, MAIN RAM and DMA state survived a radio DC pull, and the
+leftover sampler state latched RX_FAULT
+([evidence](../notes/APRS-RX.md#known-bug-a-leftover-sampler-latches-rx_fault)).
+Neither signal wire was isolated and off-state current was not measured,
+so the path is not established. The known workaround is to remove XIAO power and radio DC
+together. A USB supply that drops with the radio is the intended interim
+arrangement, but it is untested. The isolated, switched carrier in the
+[modchip plan](../notes/MODCHIP-PLAN.md#switched-power-and-mechanical-design)
+is neither built nor measured.
+
+## 1. Install MAIN (companion profile)
+
+Follow [BUILD](BUILD.md) and [INSTALL](INSTALL.md). Configure your own
+station first; the source default is the owner example NI7O-9.
+
+```sh
+trigger='X.XX-E00'   # your own 8-byte version, different from what the radio runs
+python3 tools/target/build_integrated.py --trigger "$trigger" \
+  --persistent-settings --aprs-head-panel --aprs-native-dial \
+  --link-msg --link-autoload --modchip-menu --manifest work/companion/main.toml
+```
+
+`--reuse-generated` adds optional private memory-name and PNW lists. MENU >
+Modchip needs a head built with `--menu-slots` for its label. Run the audit
+and `install-select` against the radio's actual identity before writing. The
+updater contains vendor bytes; keep it private.
+
+## 2. Build and flash the XIAO
+
+Create your config once. `cp -n` leaves an existing `local_config.h` alone:
+
+```sh
+cp -n hardware/xiao-kiss/main/local_config.example.h hardware/xiao-kiss/main/local_config.h
+# edit it: WIFI_SSID, WIFI_PSK, a long random OTA_TOKEN; PHONE_MSG_TX 0 keeps it receive-only
+```
+
+Build and test:
+
+```sh
+out="$PWD/work/xiao-v01"; mkdir -p "$out"
+make -C hardware/xiao-kiss host-check
+( . "$HOME/esp/esp-idf/export.sh"; cd hardware/xiao-kiss
+  IDF_TARGET=esp32c5 idf.py -B "$out/build" -D SDKCONFIG="$out/sdkconfig" build )
+```
+
+**First install only**, over USB. This writes the OTA partition layout:
+
+```sh
+( . "$HOME/esp/esp-idf/export.sh"; cd hardware/xiao-kiss
+  idf.py -B "$out/build" -p /dev/ttyACM0 flash )
+```
+
+**Every later update**, over Wi-Fi:
+
+```sh
+xiao='YOUR_XIAO_ADDRESS'   # from your router
+hardware/xiao-kiss/ota.sh "$xiao" "$out/build/xiao_kiss.bin"
+```
+
+An OTA image boots pending and rolls back unless it rejoins Wi-Fi.
+`local_config.h` and every built image contain your credentials, so never
+upload them.
+
+## 3. The link module
+
+`--link-autoload` builds link4 and embeds it; nothing needs loading. For link
+development, build it on its own and load it into RAM over the debug cable:
+
+```sh
+img=work/link4/link4.bin
+make -C target/modules BUILD="$PWD/work/link4" "$PWD/$img"
+python3 tools/link0.py status --image "$img"
+python3 tools/link0.py load   --image "$img"   # disables the running module, writes, verifies, enables
+```
+
+Keep `link4.elf` beside `link4.bin`: every `link0.py` command reads its
+symbols, and `remote-auth`/`remote-revoke` refuse unless the radio holds that
+exact build. For the embedded link, pass the build's
+`work/integrated-build/autoload/link4.bin`. One process owns the RTS05 port at
+a time: stop debug clients, watches and updaters first. Radio at Home and
+disarmed.
+
+`load` refuses with zero writes if SCI4 is busy (`not idle: 0x8c060 …`). If
+another link4 build is streaming under a grant, revoke that build's grant
+with its own `--image`, wait about 10 s, and load again. A RAM load does not
+survive a power cycle; the embedded link starts again at boot.
+
+## 4. Renderer
+
+
+```sh
+xiao='YOUR_XIAO_ADDRESS'
+head='/path/to/your-head.bin'
+work/venv/bin/python tools/headsim/live.py --xiao "$xiao" --head "$head"
+```
+
+The renderer takes the token from `hardware/xiao-kiss/main/local_config.h`
+(`--config` to override) and polls every 20 ms. It writes nothing to the
+radio. Keep it running while you use the page.
+
+## 5. Grant, expiry and revoke
+
+The link refuses all web input, and stays quiet, until granted from MENU >
+Modchip or over the debug cable:
+
+```sh
+python3 tools/link0.py remote-auth --image "$img"                # ~30 minutes
+```
+
+`--minutes N` (1..240) sets another length. It counts main-loop passes,
+so the length is approximate. While granted, MAIN streams the screen,
+steps up to 153,600 and polls for input every ~50 ms. Run the checks in
+step 6 now, while the grant is live.
+
+**A granted tap is a real head touch.** It can do anything the head can
+on the screen shown, including changing settings in MENU and pressing the
+APRS AUTO and BEACON buttons. Keep AUTO disarmed, grant only while you are
+watching, and revoke when done. MAIN refuses class `1D` hard keys other than
+MENU and QUICK, and presses only while the real head's event pair is idle,
+for 80–300 ms.
+
+To end it early and release any press still held:
+
+```sh
+python3 tools/link0.py remote-revoke --image "$img"
+```
+
+When the grant ends by expiry or revoke, MAIN sends one last status frame.
+The page then says "remote control expired", MAIN goes quiet, and both
+sides fall back to 9600. Run `remote-auth` again to resume; it steps up again.
+MAIN also streams in `mirror` mode without a grant (inputs stay refused).
+`tools/link0.py mirror`/`quiet` have not been exercised with a link4 image,
+so use the grant.
+
+## 6. Verify
+
+```sh
+python3 tools/link0.py status --image "$img"
+#  link4 fast (153600 baud) … DTC frames N  stalls 0 … fallbacks 0
+#  return accepted/errors/invalid A 0 0
+curl -s "http://$xiao/api/status" | jq '{speed, granted: .remote.granted, bad: .link.bad, ota_state}'
+python3 tools/tap_latency.py --xiao "$xiao" --n 10   # MENU open/close, needs the renderer
+```
+
+Expect `stalls 0`, `invalid 0`, `bad 0`, `granted 1` while authorized and
+`speed.baud` 153600.
+
+## 7. Before any MAIN update
+
+```sh
+python3 tools/link0.py unload --image "$img"
+```
+
+`unload` clears the module pointer, releases any held press, then stops
+the DTC and SCI4. `tools/update_main.py` refuses remote update entry while
+a module is active; the update-entry utility uses `1E400`, inside link4's
+transmit buffer. Remote entry is gated on the installed platform:
+`update_main.py` reads it back and accepts only a platform with a known entry
+receipt, plus the message-aware update-entry utility. Otherwise it says to
+use QUICK. After the update, the new image's boot path decides what runs.
+
+## APRSdroid
+
+Use a BLE-capable build: Bluetooth LE, KISS, empty init string. Service
+`00000001-ba2a-46c9-ae49-01b0961f68bb`, write `00000002-…`, notify
+`00000003-…` (same suffix). The XIAO advertises `ID5100RX`. Keep
+beaconing, iGate and frequency control off.
+
+## Network boundary
+
+The XIAO serves plain HTTP on the LAN. Pages, frames, status and the head
+block need no token. `POST /api/ota`, `POST /api/head/fb`,
+`GET /api/touch/pending` and `POST /api/input` need the `X-Token`.
+**`POST /api/touch` and `POST /api/key` do not**: any LAN client can queue a
+tap or hard key. MAIN applies them only during a debug-cable grant, so the
+grant is the authority for input. The LAN is trusted to see the radio's
+screen and heard list and, during a grant, to press its keys. Use it on a
+trusted home LAN only.
+
+## Measured on the bench
+
+- Transport: ~82 min, 251,231 DTC frames, 0 stalls, 0 fallbacks, return path
+  3,588 accepted / 0 invalid, through one XIAO OTA reboot.
+- A 1-minute grant cleared `remote.granted` after 64 s and fell back to 9600.
+  19 polls/s measured while granted.
+- Web key to change (MENU open/close, n=20): applied median 241 ms, screen
+  259 ms, renderer paint 375 ms.
+- Input codes captured live: MENU `01`, HOME `02`, DR `03` on Home (`03`) and
+  MENU (`06`) screens; QUICK `04` on `1D`.
+- APRSdroid receive over BLE: live RF frames matched by source and payload.
+- Phone messaging TX: one authorized on-air send. Independent decode and an
+  ACK round trip remain open; keep `PHONE_MSG_TX 0` unless you are testing it
+  with authorization.
+
+Design and evidence: [LINK](../notes/LINK.md#link4-ram--dtc-transmit-at-153600).
+Open checks: [roadmap](../notes/ROADMAP.md#1-companion-modchip).

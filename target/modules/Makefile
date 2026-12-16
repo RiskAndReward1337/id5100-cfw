@@ -9,7 +9,7 @@ CFLAGS := -mbig-endian-data -mcpu=rx610 -Os -ffreestanding -fno-builtin \
 	-Wall -Wextra -Werror -std=c99
 comma := ,
 LDFLAGS := -nostdlib -Wl,-T,module.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
-MODULES := status hello chaos tetris gps txprobe hangtest aprsdry rxsnoop aprs aprstx aprsrx
+MODULES := status hangtest aprsrx
 
 # aprsrx is the only module with a per-sample hot loop, so its demodulator is
 # compiled separately and can take its own optimisation level. The 4 KB
@@ -30,21 +30,12 @@ all: $(MODULES:%=$(BUILD)/%.bin) $(BUILD)/baud.bin $(BUILD)/dashboard.bin $(BUIL
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/%.elf: %/*.c chaos/chaos.c module.ld ../platform/plat.h | $(BUILD)
+$(BUILD)/%.elf: %/*.c module.ld ../platform/plat.h | $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map,$(BUILD)/$*.map $(wildcard $*/*.c) -o $@
 
-$(BUILD)/aprs.elf $(BUILD)/status.elf: ../aprs_packet.h ../aprs_packet.c
-$(BUILD)/debugrescue.elf: ../platform/plat_target.c ../platform/link_watch.c ../platform/link_watch.h
+$(BUILD)/status.elf: ../aprs_packet.h ../aprs_packet.c
 $(BUILD)/dashboard.elf: aprsrx/afsk.h dashboard/dashboard.c ../ui/aprs_view.c ../ui/aprs_view.h ../aprs_gps.c ../aprs_gps.h ../service/runner.h ../beacon_status.h module.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map,$(BUILD)/dashboard.map dashboard/dashboard.c ../ui/aprs_view.c ../aprs_gps.c -o $@
-$(BUILD)/aprsnav-dashboard.o: dashboard/dashboard.c ../service/runner.h ../beacon_status.h aprsrx/afsk.h ../platform/plat.h ../aprs_gps.h ../ui/aprs_view.h | $(BUILD)
-	$(CC) $(CFLAGS) -DMODULE_NO_HEADER -Dpage=dashboard_page -c $< -o $@
-$(BUILD)/aprs-home-live.elf: homebadge/homebadge.c ../platform/plat.h ../service/runner.h ../beacon_status.h ../settings/runtime.h ../settings/preferences.h module.ld | $(BUILD)
-	$(CC) $(CFLAGS) -DAPRS_LIVE_BADGE $(LDFLAGS) -Wl,-Map,$(BUILD)/aprs-home-live.map $< -o $@
-$(BUILD)/aprsnav-badge.o: homebadge/homebadge.c ../platform/plat.h | $(BUILD)
-	$(CC) $(CFLAGS) -DMODULE_NO_HEADER -Dpage=badge_page -Dtick=badge_tick -c $< -o $@
-$(BUILD)/aprsnav.elf: aprsnav/aprsnav.c $(BUILD)/aprsnav-dashboard.o $(BUILD)/aprsnav-badge.o ../ui/aprs_view.c ../ui/aprs_view.h ../aprs_gps.c module.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map,$(BUILD)/aprsnav.map aprsnav/aprsnav.c $(BUILD)/aprsnav-dashboard.o $(BUILD)/aprsnav-badge.o ../ui/aprs_view.c ../aprs_gps.c -o $@
 $(BUILD)/status.elf: ../beacon_status.h ../service/runner.h
 
 # aprsrx: two objects so the per-sample hot file gets its own optimisation level
@@ -70,8 +61,6 @@ check: all
 	@for m in $(MODULES); do \
 	  $(HOSTCC) test_modules.c $$m/*.c -o $(BUILD)/test_$$m && echo -n "$$m: " && $(BUILD)/test_$$m || exit 1; \
 	done
-	@$(HOSTCC) test_gps.c gps/gps.c -o $(BUILD)/test_gps_rows && echo -n "gps rows: " && $(BUILD)/test_gps_rows
-	@$(HOSTCC) test_aprstx.c -o $(BUILD)/test_aprstx_fsm && $(BUILD)/test_aprstx_fsm
 	@$(HOSTCC) test_hangtest.c -o $(BUILD)/test_hangtest && $(BUILD)/test_hangtest
 	@$(HOSTCC) -DMODULE_HOST_TEST fbtest/test_fbtest.c fbtest/fbtest.c ../ui/fbz.c -o $(BUILD)/test_fbtest && $(BUILD)/test_fbtest
 	@cc -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -fsanitize=address,undefined test_aprsrx.c aprsrx/afsk.c -lm -o $(BUILD)/test_aprsrx && $(BUILD)/test_aprsrx
@@ -86,8 +75,8 @@ $(BUILD)/baud.bin: $(BUILD)/baud.elf
 clean:
 	/usr/bin/rm -rf $(BUILD)
 
-$(BUILD)/ui-info.elf: CFLAGS += -DUI_DEMO_INFO_TITLE
-$(BUILD)/ui-demo.elf $(BUILD)/ui-info.elf: ui-demo/radio.c ui-demo/demo.c ui-demo/demo.h ../ui/layout.c ../ui/layout.h ../ui/panel_layout.h ../ui/aprs_head_title.h ../platform/module_ui.h module.ld | $(BUILD)
+# Text-page UI toolkit demo (target/ui/layout.c); host preview: make -C ../ui preview
+$(BUILD)/ui-demo.elf: ui-demo/radio.c ui-demo/demo.c ui-demo/demo.h ../ui/layout.c ../ui/layout.h ../ui/panel_layout.h ../ui/aprs_head_title.h ../platform/module_ui.h module.ld | $(BUILD)
 	$(CC) $(CFLAGS) -DINTEGRATED_BUILD $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) $(filter %.c,$^) -o $@
 
 $(BUILD)/update-entry.elf: util/update-entry.c util.ld ../platform/plat.h ../service/runner.h ../beacon_status.h ../settings/runtime.h | $(BUILD)
@@ -98,23 +87,7 @@ $(BUILD)/update-entry.bin: $(BUILD)/update-entry.elf
 	@# Budget 0x1E400..0x1E5FF: the link message box starts at 0x1E700 (target/link_msg.h).
 	@test $$(stat -c%s $@) -le 512 || { echo "update-entry.bin exceeds its 512-byte budget below the link message box" >&2; exit 1; }
 
-# Phone messaging transport (notes/LINK.md "Phone messaging"): link1 plus message offers.
-$(BUILD)/link2.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
-	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link2.map $< -o $@
-
-$(BUILD)/kissrx.elf: LDFLAGS += -Wl,-e,_tick
-$(BUILD)/kissrx.elf: kissrx/kissrx.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h
-
-$(BUILD)/link0.elf: LDFLAGS += -Wl,-e,_tick
-$(BUILD)/link0.elf: link0/link0.c aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h
-
-$(BUILD)/link1.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
-	$(CC) $(CFLAGS) -DLINK_DUPLEX $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link1.map $< -o $@
-
-# Remote head input from the web page (notes/LINK.md "Remote head input"): link2 plus input.
-$(BUILD)/link3.elf: link0/link0.c module.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
-	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT $(LDFLAGS) -Wl,-e,_tick -Wl,-Map,$(BUILD)/link3.map $< -o $@
-# link4: link3 with DTC transmit at 153,600 (notes/LINK.md "link4"). RAM only.
+# link4 (rx7): the companion link, embedded by --link-autoload (notes/LINK.md "link4").
 $(BUILD)/link4.elf: link0/link0.c link4.ld ../platform/plat.h aprsrx/afsk.h ../link_msg.h ../link_companion.h ../aprs_packet.h ../../hardware/xiao-kiss/main/frames.h | $(BUILD)
 	$(CC) $(CFLAGS) -DLINK_DUPLEX -DLINK_MSG -DLINK_INPUT -DLINK_FAST -DLINK_COMPANION -DPARSER_MAX=128 $(filter-out -Wl$(comma)-T$(comma)module.ld,$(LDFLAGS)) -Wl,-T,link4.ld -Wl,-e,_tick -Wl,-Map,$(BUILD)/link4.map $< -o $@
 

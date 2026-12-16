@@ -1,6 +1,6 @@
 # APRS receive
 
-Current status: [STATUS](STATUS.md). Source: `target/modules/aprsrx/`.
+Source: `target/modules/aprsrx/`.
 The receiver is permanently linked into the integrated MAIN service. The
 proven path samples band A's pre-de-emphasis/pre-mute FM discriminator tap
 AN11 at 9600 Hz via CMT2 → DMAC3 → ADC → DMAC2 and demodulates bounded
@@ -96,7 +96,7 @@ buffer and 7652 B with `-O2`. These are paired experiment measurements, not a gu
 The receiver is now permanently linked into the integrated service; loading a
 standalone RAM RX module is an experiment, not the current install procedure.
 The coordinator owns stop/ack/resume around TX. Never load another module over
-its writable reservation. Current state/soak evidence: [STATUS](STATUS.md).
+its writable reservation.
 
 Folded 33-MAC FIR is bit-identical to the original 65-tap direct form on the
 paired host/live checks. Preserve those golden/noise tests when optimizing;

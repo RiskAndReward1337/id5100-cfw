@@ -7,7 +7,7 @@
 #include "../ui/aprs_target.h"
 #include "../settings/runtime.h"
 #include "../ui/aprs_editor.h"
-#include "../beacon/packet_slot.h"
+#include "packet_slot.h"
 #include "../link_msg.h"
 #define APRS_SERVICE_ADDR 0x0001c360u
 typedef char service_after_runner[

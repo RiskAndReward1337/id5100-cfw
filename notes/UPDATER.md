@@ -178,7 +178,7 @@ Hardware evidence: native MAIN writes 1.55 → 1.58 with readback; native head
 writes through 1.25-000; physical QUICK identity drills; official-updater
 stock restore from the resident server. After an interrupted native MAIN
 write, the resident server accepted a fresh native 1.71-E00 MAIN transfer.
-Checksum, reboot and sampled readback passed ([receipt](STATUS.md)).
+Checksum, reboot and sampled readback passed.
 Native stock restore remains untested.
 
 ### Entering update mode without QUICK

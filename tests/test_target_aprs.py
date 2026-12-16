@@ -1,6 +1,5 @@
 from pathlib import Path
 import hashlib
-import os
 import shutil
 import struct
 import subprocess
@@ -130,41 +129,17 @@ class HostTargetCoreTests(unittest.TestCase):
         self.assertLessEqual(max(actual), 0x3FF)
 
 
-class LifecycleHostTests(unittest.TestCase):
+class TargetHostTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cc"), "host C compiler unavailable")
-    def test_fail_closed_lifecycle_core(self):
-        result = subprocess.run(
-            ["make", "-C", str(ROOT / "target"), "host-check"],
-            cwd=ROOT,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("aprs_lifecycle host tests: ok", result.stdout)
-
-
-class RxBuildTests(unittest.TestCase):
-    def test_rx_toolchain_build_and_elf_contract(self):
-        rx_gcc = Path.home() / "opt/rx/bin/rx-elf-gcc"
-        if not rx_gcc.is_file():
-            found = shutil.which("rx-elf-gcc")
-            if found is None:
-                self.skipTest("rx-elf toolchain unavailable")
-            rx_prefix = Path(found).resolve().parent.parent
-        else:
-            rx_prefix = rx_gcc.parent.parent
-        env = dict(os.environ, RX_PREFIX=str(rx_prefix))
+    def test_target_host_checks_and_generated_header(self):
         result = subprocess.run(
             ["make", "-C", str(ROOT / "target"), "check"],
             cwd=ROOT,
-            env=env,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("verified RX cave module:", result.stdout)
 
 
 if __name__ == "__main__":

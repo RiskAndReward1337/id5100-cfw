@@ -15,13 +15,15 @@ retain owner-specific paths and are not a general installer API.
 | `dbg.py` | Debug reads AND writes/calls/module loads; inspect subcommand before use |
 | `link0.py` | Link RAM modules: load/unload/status, `remote-auth`/`remote-revoke`. Writes only after the installed module matches `--image` in every read-only ELF section |
 | `headsim/live.py`, `tap_latency.py` | XIAO head mirror renderer and web key-to-paint timing (presses MENU twice through the XIAO; needs remote-auth) |
-| `combined.py arm/disarm`, `aprsctl.py`, `aprs_burst.py`, `beacon_bench.py` | May change state/key TX; owner authorization required |
+| `combined.py arm/disarm`, `beacon_bench.py` | May change state/key TX; owner authorization required |
 | `aprsrx.py` | RX status/control/monitor; sampling hardware has an ownership lifetime |
-| `aprs_render.py`, `aprs_sdr.py`, `aprs_rx_noise.py` | Local audio/SDR analysis; optional NumPy/SDR/Dire Wolf prerequisites |
+| `aprs_sdr.py`, `aprs_rx_noise.py` | Local audio/SDR analysis; optional NumPy/SDR/Dire Wolf prerequisites |
 | `update_probe.py` | No-write identity/recovery probe in owner-selected update mode |
 | `recovery/verify_dump.py` | Offline comparison of private read pairs/manifests |
 | `harness/`, `headsim/` | Synthetic/PTY protocol experiments; no vendor captures shipped |
-| `controller/`, `rx/`, `settings/` | Reverse-engineering scripts needing private exports/images |
+| `controller/build_aprs_head.py` | Head (CONTROLLER) image builder: `--panel`, `--adl`, `--menu-slots`, `--fb` |
+| `settings/` | Stock EEPROM map (read-only analysis) |
+| [`../research/`](../research/README.md) | Reverse-engineering scripts (Ghidra, static TX/link checks); not part of builds or tests |
 
 `work/` holds local artifacts. Captured updater stream/log/payload fixtures
 live at `work/private-harness/`; fixture-based wirecodec tests skip without them.

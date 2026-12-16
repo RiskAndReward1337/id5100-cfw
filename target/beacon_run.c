@@ -26,19 +26,15 @@
  * target/service and notes/APRS-SERVICE.md hold the contract and checks. */
 #include "aprs_fixed.h"
 #include "aprs_packet.h"
-#include "beacon/packet_slot.h"
+#include "service/packet_slot.h"
 #include "beacon_status.h"
-#ifdef BEACON_TIMED
 #include "service/runner.h"
-#endif
-#ifdef INTEGRATED_BUILD
 #include "aprs_gps.h"
 #include "aprs_channel.h"
 #include "settings/runtime.h"
 #ifdef LINK_MSG
 #include "aprs_message.h"
 #include "link_msg.h"
-#endif
 #endif
 
 /* 0x1C304..0x1C3FF is free in the version-2 pool: the baud parameter ends at
@@ -50,15 +46,9 @@
 #define RUN_MAGIC      0x52554e31u   /* "RUN1" */
 #define RUN_ARM_KEY    0x01u         /* MENU, id at 0x12047 while held */
 #define RUN_DISARM_KEY 0x04u         /* QUICK */
-#ifdef BEACON_TIMED
 #define RUN_HOLD       1000u
 #define RUN_INTERVAL   180000u
 #define RUN_REV        BEACON_STATUS_TIMED_REV
-#else
-#define RUN_HOLD       1232u         /* ~1.0 s held at 1216 passes/s */
-#define RUN_INTERVAL   218905u       /* 3 min at 1216.1 passes/s */
-#define RUN_REV        BEACON_STATUS_REV
-#endif
 #define RUN_KEY_TIMEOUT   250u
 #define RUN_ROUTE_TIMEOUT 250u
 #define RUN_BURST_TIMEOUT 1800u      /* ms in timed builds; passes in legacy */
@@ -93,9 +83,7 @@ unsigned beacon_run_requests, beacon_run_routes, beacon_run_cleanups, beacon_run
 static uint8_t beacon_run_host_band;
 static uint8_t band(void) { return beacon_run_host_band; }
 unsigned beacon_run_host_hz = RUN_APRS_HZ, beacon_run_host_busy;
-#ifdef INTEGRATED_BUILD
 static uint32_t beacon_run_host_tx_hz = RUN_APRS_HZ;
-#endif
 static uint32_t operating_hz(void) { return beacon_run_host_hz; }
 static int channel_busy(void) { return beacon_run_host_busy ? 1 : 0; }
 static void request(uint8_t v) { if (v) ++beacon_run_requests; else ++beacon_run_releases; }
@@ -156,7 +144,7 @@ static void call(uint32_t fn) { ((void (*)(void))fn)(); }
 #ifndef BEACON_RUN_STATE_ADDR
 #define BEACON_RUN_STATE_ADDR APRS_STATE_ADDRESS
 #endif
-#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+#ifdef LINK_MSG
 #ifdef BEACON_HOST_TEST
 #define MSG_RAM(a) (beacon_test_ram + (a))
 #else
@@ -171,21 +159,6 @@ static void call(uint32_t fn) { ((void (*)(void))fn)(); }
  * claimed the module slot, copy the embedded status page into the module region
  * and publish it. A user-uploaded module always wins (the pointer is not ours).
  * This only affects the version page; it cannot reach the radio's RF state. */
-#ifndef BEACON_TIMED
-static void publish_status_module(void)
-{
-    const uint8_t *src = status_blob_start;
-    uint32_t len = (uint32_t)(status_blob_end - status_blob_start);
-    uint32_t i;
-    if (rd32(MODULE_PTR) != 0u) return;          /* someone is driving the page */
-    if (len < 16u || len > STATUS_BLOB_MAX) return;
-    for (i = 0; i < len; ++i) wr8(MODULE_LO + i, src[i]);
-    wr8(MODULE_PTR + 0u, (uint8_t)(MODULE_LO >> 24));
-    wr8(MODULE_PTR + 1u, (uint8_t)(MODULE_LO >> 16));
-    wr8(MODULE_PTR + 2u, (uint8_t)(MODULE_LO >> 8));
-    wr8(MODULE_PTR + 3u, (uint8_t)MODULE_LO);
-}
-#endif
 #define RUN_FREQ_TOL_HZ 200ul        /* a 12.5 kHz step is far outside this */
 
 /* Gate helpers. Both fail closed: if the radio's own state cannot be read, the
@@ -197,20 +170,16 @@ static void publish_status_module(void)
  * 146.520 and squelch opened/closed while the whole block was sampled).
  * While they are 0 the gates stay disabled so a bench build cannot key on a
  * guess: RUN_APRS_HZ is still enforced once `operating_hz()` is filled in. */
-#ifdef INTEGRATED_BUILD
 /* Stock MIC_PTT handler FFF39DFC owns this press/release latch. */
 static int voice_ptt(void)
 {
     return rd8(0x11d3bu) != 0;
 }
-#endif
 
 /* The same preconditions the proven module checked before it keyed. */
 static int idle_ok(void)
 {
-#ifdef INTEGRATED_BUILD
     if (voice_ptt()) return 0;
-#endif
     return !rd8(0x1c440u) && !rd8(BEACON_RUN_STATE_ADDR + 16u) &&
            !(rd8(0x12422u) & 0x80u) && !rd8(0x11fddu) &&
            !(rd8(0xe686u) & 0xf1u) && !(rd8(0xe687u) & 0x40u) &&
@@ -230,21 +199,7 @@ static int route_ready(void)
 }
 static int snapshot(struct aprs_input *in)
 {
-#ifdef INTEGRATED_BUILD
     return aprs_gps_snapshot(in, rd8);
-#else
-    unsigned i;
-    in->state = rd8(0x13909u);
-    in->mode = rd8(0x13b7eu);
-    in->age_slot = rd8(0x13b7fu);
-    in->age_hi = rd8(0x13b80u);
-    in->age_lo = rd8(0x13b81u);
-    for (i = 0; i < 12; ++i) {
-        in->record[i] = rd8(0x13b8au + i);
-        in->configured[i] = in->record[i];
-    }
-    return 1;
-#endif
 }
 /* Build one frame from a measured fix and publish it as the staged slot. A
  * manual or absent fix builds nothing: this build never sends NOFIX. */
@@ -259,11 +214,7 @@ static int publish_measured(void)
     if (!snapshot(&in)) return 0;
     if (aprs_position_verdict(&in, 0u, &manual) != APRS_ALLOWED || manual)
         return 0;
-#ifdef INTEGRATED_BUILD
     cfg=aprs_settings_active()->packet;
-#else
-    aprs_config_default(&cfg);
-#endif
     if (!aprs_packet_build(&in, &cfg, p) || p->verdict != APRS_ALLOWED ||
         p->manual || p->frame_len < 18u || p->symbol_count == 0u)
         return 0;
@@ -282,7 +233,6 @@ static int publish_measured(void)
     SLOT->magic = APRS_SLOT_MAGIC;
     return 1;
 }
-#ifdef INTEGRATED_BUILD
 /* Never claim the stock TX selector. Match the requested side at key-up and
  * the actual TX side/frequency before the audio route opens. FFF45354 derives
  * AB0 from the selected working record and its duplex offset. */
@@ -356,8 +306,7 @@ static int pending_ready(uint32_t now)
     r->reserved = WAIT_RESOURCE;
     return 1;
 }
-#endif
-#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+#ifdef LINK_MSG
 /* Phone APRS messaging (target/link_msg.h, notes/LINK.md "Phone messaging").
  * The mailbox is module memory: read it only while a RAM module owns the
  * window. update-entry and other utilities run with no module loaded. */
@@ -484,10 +433,9 @@ static int publish_next(void)
 {
     return (RUN->flags & BEACON_MESSAGE) ? publish_message() : publish_measured();
 }
-#elif defined(INTEGRATED_BUILD)
+#else
 static int publish_next(void) { return publish_measured(); }
 #endif
-#ifdef INTEGRATED_BUILD
 /* Fault recovery. Only a key timeout is pre-RF: stock never reported keyed,
  * so nothing went on the air. It retries by itself after a cooldown, capped
  * per hour, and only when AUTO was armed at the fault. Every other fault had
@@ -529,37 +477,26 @@ static void fault_retry(uint32_t pass)
     clear_fault(pass);
     r->armed = pass ? pass : 1u; r->next_slot = pass;
 }
-#endif
 static void run_fault(uint8_t fault)
 {
     volatile struct beacon_status *r = RUN;
-#ifdef INTEGRATED_BUILD
     retry_armed = r->armed && fault == BEACON_FAULT_KEY;
     retry_since = run_now;
-#endif
     /* Leave the radio in a known state: abort modulation, drop the route. */
     if (APRS_STATE_->active || APRS_STATE_->draining) aprs_fixed_abort();
-#ifdef INTEGRATED_BUILD
     if (r->phase == BEACON_PHASE_ROUTE || r->phase == BEACON_PHASE_STREAM)
         call(RUN_ROUTE_OFF);
     if (!voice_ptt()) request(0);
-#else
-    call(RUN_ROUTE_OFF);
-    request(0);
-#endif
     r->phase = BEACON_PHASE_FAULT;
     r->fault = fault;
     r->armed = 0;
-#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+#ifdef LINK_MSG
     msg_finish(LINK_BOX_FAILED, LINK_MSG_CANCELLED);
     MSG_STATE->authorized = 0;   /* a fault ends phone messaging until 'M' again */
 #endif
-#ifdef INTEGRATED_BUILD
     r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
     r->reserved = WAIT_NONE;
-#endif
 }
-#ifdef INTEGRATED_BUILD
 static void interrupt_beacon(uint32_t now, int voice)
 {
     volatile struct beacon_status *r = RUN;
@@ -577,12 +514,10 @@ static void interrupt_beacon(uint32_t now, int voice)
     r->started = now;
     r->phase = BEACON_PHASE_RELEASE;
 }
-#endif
 
 static void key_watch(uint32_t pass)
 {
     volatile struct beacon_status *r = RUN;
-#ifdef INTEGRATED_BUILD
     /* Until front-panel namespaces are live-qualified, only the explicit
      * service command can arm TX. A touch with MENU's id must never arm it. */
     uint8_t cmd = rd8(0x1c3f8u);
@@ -626,47 +561,11 @@ static void key_watch(uint32_t pass)
         r->flags |= BEACON_MANUAL;
         r->next_slot=pass;
     }
-#else
-    /* Head key events, measured on 1.34 (work/bench/keys.log): the pair at
-     * 0x12046/0x12047 reads `01 <id>` while a key is down, `06 <id>` on the
-     * transitions inside a long hold, and `00 00` once released. MAIN-LINK's
-     * older "1D <key>" reading does not reproduce on this build. So: non-zero
-     * means held, and only the id decides which key. */
-    uint8_t code = rd8(0x12046u), id = rd8(0x12047u);
-    if (code == 0u) { r->key = 0; r->held = 0; r->key_acted = 0; return; }
-    if (id != r->key) {
-        r->key = id; r->held = 1; r->key_acted = 0;
-#ifdef BEACON_TIMED
-        ((volatile struct beacon_status_timed *)r)->key_started_ms = pass;
-#endif
-        return;
-    }
-#ifdef BEACON_TIMED
-    {
-        uint32_t held = pass - ((volatile struct beacon_status_timed *)r)->key_started_ms;
-        r->held = held > 0xffffu ? 0xffffu : (uint16_t)held;
-    }
-#else
-    if (r->held < 0xffffu) ++r->held;
-#endif
-    if (r->held < RUN_HOLD || r->key_acted) return;
-    r->key_acted = 1;
-    if (id == RUN_ARM_KEY && !r->armed && r->phase != BEACON_PHASE_FAULT) {
-        r->armed = pass ? pass : 1u;
-        r->next_slot = pass;              /* first slot immediately, as feedback */
-    } else if (id == RUN_DISARM_KEY) {
-        r->armed = 0;
-    }
-#endif
 }
 #define PLAT_ARMED_ADDR  0x0001c000u
 #define PLAT_ARMED_MAGIC 0x4e49374fu   /* "NI7O": written by plat_arm after the QUICK check */
 
-#ifdef BEACON_TIMED
 void aprs_run_step_at(uint32_t now_ms, unsigned clock_ok, unsigned tx_permitted)
-#else
-void aprs_run_step(void)
-#endif
 {
     volatile struct beacon_status *r = RUN;
     uint32_t pass, count;
@@ -688,76 +587,52 @@ void aprs_run_step(void)
         r->interval = RUN_INTERVAL; r->freq_hz = RUN_APRS_HZ;
         r->flags = 0; r->last_skip_freq = 0; r->last_skip_busy = 0;
         r->reserved = 0;
-#ifdef INTEGRATED_BUILD
         run_now = retry_since = retry_window = 0; retry_armed = retry_count = 0;
         request_owner = APRS_NONE;
 #ifdef LINK_MSG
         aprs_message_gate_reset(MSG_STATE, now_ms);   /* restart: unauthorized, nothing in flight */
 #endif
-#endif
         r->rev = RUN_REV;
-#ifdef BEACON_TIMED
         ((volatile struct beacon_status_timed *)r)->now_ms = now_ms;
         ((volatile struct beacon_status_timed *)r)->key_started_ms = now_ms;
         ((volatile struct beacon_status_timed *)r)->progress_ms = now_ms;
         ((volatile struct beacon_status_timed *)r)->pending_since_ms = 0;
         ((volatile struct beacon_status_timed *)r)->clear_deadline_ms = 0;
         ((volatile struct beacon_status_timed *)r)->last_tx_ms = 0;
-#endif
         r->magic = BEACON_STATUS_MAGIC;     /* publish last */
-#ifndef BEACON_TIMED
-        publish_status_module();
-#endif
     }
     pass = ++r->passes;
-#ifdef BEACON_TIMED
     ((volatile struct beacon_status_timed *)r)->now_ms = now_ms;
     if (!clock_ok || tx_permitted == SERVICE_TX_RESOURCE_FAULT) {
         uint8_t fault = !clock_ok ? BEACON_FAULT_CLOCK : BEACON_FAULT_RX;
-#ifdef INTEGRATED_BUILD
         /* Drop, never defer, a command pressed now: a queued ARM must not
          * clear the fault and arm unattended when the clock recovers. */
         if (rd8(0x1c3f8u)) wr8(0x1c3f8u, 0);
-#endif
         if (r->phase != BEACON_PHASE_FAULT) {
             if (r->phase != BEACON_PHASE_IDLE) run_fault(fault);
             else {
                 r->armed = 0; r->phase = BEACON_PHASE_FAULT; r->fault = fault;
-#ifdef INTEGRATED_BUILD
                 r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
                 r->reserved = WAIT_NONE;
-#endif
             }
         }
         return;
     }
     pass = now_ms;
-#endif
-#ifdef INTEGRATED_BUILD
     run_now = pass;
-#endif
     key_watch(pass);
-#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+#ifdef LINK_MSG
     msg_poll(pass);
 #endif
-#ifdef INTEGRATED_BUILD
     if (r->phase == BEACON_PHASE_FAULT) fault_retry(pass);
-#endif
     if (r->phase == BEACON_PHASE_FAULT) return;
-#ifdef INTEGRATED_BUILD
     if (!r->armed && !(r->flags & (BEACON_MANUAL | BEACON_MESSAGE))) {
         r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY | BEACON_MANUAL | BEACON_MESSAGE);
         r->reserved = WAIT_NONE;
     }
-#endif
-#ifdef INTEGRATED_BUILD
     r->interval=(uint32_t)aprs_settings_active()->interval_s*1000u;
     if (!r->armed && !(r->flags & (BEACON_MANUAL | BEACON_MESSAGE)) && r->phase == BEACON_PHASE_IDLE) return;
-#else
-    if (!r->armed && r->phase == BEACON_PHASE_IDLE) return;
-#endif
 
-#ifdef INTEGRATED_BUILD
     if (r->phase >= BEACON_PHASE_REQUEST && r->phase <= BEACON_PHASE_STREAM) {
         int voice = voice_ptt();
         if (voice) {
@@ -773,11 +648,9 @@ void aprs_run_step(void)
             return;
         }
     }
-#endif
 
     switch (r->phase) {
     case BEACON_PHASE_IDLE:
-#ifdef INTEGRATED_BUILD
         if (!pending_ready(pass)) return;
         if (tx_permitted != SERVICE_TX_ALLOWED) return;
         /* Fresh snapshot and all gates are checked again after RX acknowledges stop. */
@@ -807,44 +680,6 @@ void aprs_run_step(void)
         }
         r->flags &= (uint16_t)~(BEACON_PENDING | BEACON_CLEAR | BEACON_READY);
         r->reserved = WAIT_NONE;
-#else
-#ifdef BEACON_TIMED
-        /* A failed pause acknowledgement cannot be bypassed by arming or a
-         * due slot. Keep the slot due; do not consume it while RX still owns AD2. */
-        if (tx_permitted != SERVICE_TX_ALLOWED) return;
-#endif
-        if ((int32_t)(pass - r->next_slot) < 0) return;
-        r->next_slot = pass + RUN_INTERVAL;
-        r->last_skip_freq = 0; r->last_skip_busy = 0;
-        r->flags &= (uint16_t)~(BEACON_FLAG_LAST_FREQ | BEACON_FLAG_LAST_BUSY);
-        if (!idle_ok()) return;
-        /* Gate 1: the selected band must be on the APRS channel, so an armed
-         * radio on a repeater or a calling channel never carries APRS. */
-        {
-            uint32_t hz = operating_hz();
-            /* Compare against the compile-time constant, never the RAM copy:
-             * r->freq_hz is for display, and a zeroed or corrupted copy must
-             * not open the gate (fail closed). */
-            if (hz == 0 || (hz > RUN_APRS_HZ ? hz - RUN_APRS_HZ : RUN_APRS_HZ - hz) > RUN_FREQ_TOL_HZ) {
-                if (r->skipped < 0xffffu) ++r->skipped;
-                if (r->skipped_freq < 0xffffu) ++r->skipped_freq;
-                r->last_skip_freq = 1;
-                r->flags |= BEACON_FLAG_LAST_FREQ;
-                return;
-            }
-            r->flags |= BEACON_FLAG_FREQ_GATE;
-        }
-        /* Gate 2: never key over an open squelch; the slot is dropped, not
-         * deferred, so the next attempt is one interval later. */
-        if (channel_busy()) {
-            if (r->skipped < 0xffffu) ++r->skipped;
-            if (r->skipped_busy < 0xffffu) ++r->skipped_busy;
-            r->last_skip_busy = 1;
-            r->flags |= BEACON_FLAG_LAST_BUSY | BEACON_FLAG_BUSY_GATE;
-            return;
-        }
-        if (!publish_measured()) { if (r->skipped < 0xffffu) ++r->skipped; return; }
-#endif
         r->started = pass;
         request(1);
         r->phase = BEACON_PHASE_REQUEST;
@@ -858,27 +693,19 @@ void aprs_run_step(void)
         request(1);
         if (!keyed()) { run_fault(BEACON_FAULT_TX_LOST); return; }
         if (route_ready()) {
-#ifdef INTEGRATED_BUILD
             if ((!r->armed && !(r->flags & (BEACON_MANUAL | BEACON_MESSAGE))) || !publish_next()) {
                 interrupt_beacon(pass, 0);
                 return;
             }
             if (!aprs_dynamic_begin_fresh(request_owner)) {
-#else
-            if (!aprs_dynamic_begin(band())) {
-#endif
                 run_fault(BEACON_FAULT_ARM);
                 return;
             }
-#ifdef INTEGRATED_BUILD
             r->flags &= (uint16_t)~BEACON_MANUAL;
-#endif
             r->last_isr = rd32(APRS_STATE_ADDRESS + 4u);
             r->stall = 0;
             r->started = pass;
-#ifdef BEACON_TIMED
             ((volatile struct beacon_status_timed *)r)->progress_ms = pass;
-#endif
             r->phase = BEACON_PHASE_STREAM;
             return;
         }
@@ -900,7 +727,7 @@ void aprs_run_step(void)
             r->started = pass;
             r->phase = BEACON_PHASE_RELEASE;
             if (r->frames < 0xffffu) ++r->frames;
-#if defined(INTEGRATED_BUILD) && defined(LINK_MSG)
+#ifdef LINK_MSG
             msg_finish(LINK_BOX_SENT, LINK_MSG_OK);
 #endif
             return;
@@ -908,36 +735,25 @@ void aprs_run_step(void)
         count = rd32(APRS_STATE_ADDRESS + 4u);
         if (count != r->last_isr) {
             r->last_isr = count; r->stall = 0;
-#ifdef BEACON_TIMED
             ((volatile struct beacon_status_timed *)r)->progress_ms = pass;
-#endif
         }
-#ifdef BEACON_TIMED
         else {
             uint32_t stalled = pass - ((volatile struct beacon_status_timed *)r)->progress_ms;
             r->stall = stalled > 0xffffu ? 0xffffu : (uint16_t)stalled;
             if (stalled >= (count == 0u ? 150u : 20u)) run_fault(BEACON_FAULT_STALL);
         }
-#else
-        else if (++r->stall >= (count == 0u ? 160u : 8u)) run_fault(BEACON_FAULT_STALL);
-#endif
         return;
     case BEACON_PHASE_RELEASE:
         /* While the mic owns the shared request, leave release to stock. */
-#ifdef INTEGRATED_BUILD
         if (voice_ptt()) {
             r->started = pass;
             return;
         }
-#endif
         request(0);
         if (!(rd8(0x12422u) & 0x80u)
-#ifdef INTEGRATED_BUILD
             && !rd8(0x11fddu)
-#endif
         ) {
             r->phase = BEACON_PHASE_IDLE;
-#ifdef INTEGRATED_BUILD
             if (r->flags & BEACON_INTERRUPTED) {
                 r->flags &= (uint16_t)~BEACON_INTERRUPTED;
                 r->next_slot = pass + 1000u;
@@ -945,7 +761,6 @@ void aprs_run_step(void)
                 r->next_slot = pass + r->interval;
                 ((volatile struct beacon_status_timed *)r)->last_tx_ms = pass;
             }
-#endif
         }
         else if ((uint32_t)(pass - r->started) > RUN_BURST_TIMEOUT) run_fault(BEACON_FAULT_DEADLINE);
         return;

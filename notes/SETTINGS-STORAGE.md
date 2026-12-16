@@ -1,7 +1,5 @@
 # SETTINGS-STORAGE — MAIN CPU ↔ M24M02 persistence
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 What the MAIN (RX600) firmware does with the settings EEPROM: the bit-banged
 I²C, the transaction layer, the offsets it provably touches, the version tag and
 the defaults path. Static evidence only — no radio, no dump.

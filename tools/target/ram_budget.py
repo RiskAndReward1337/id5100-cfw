@@ -2,7 +2,7 @@
 """RAM budget around the MAIN tone/DAC buffers.
 
 The RX610 has 128 KiB of RAM (0x00000000..0x0001FFFF).  This tool uses the
-absolute references exported by tools/rx/rx_analyze.py (work/rx/M_app.refs.tsv)
+absolute references exported by research/main/rx_analyze.py (work/rx/M_app.refs.tsv)
 to show what is directly referenced in the tone-buffer neighbourhood and which
 gaps have no direct reference at all.
 

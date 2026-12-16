@@ -1,7 +1,5 @@
 # MAIN firmware architecture — RX610 `ICOM3484M` (`M_app.bin`)
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 This note is the MAIN-side counterpart to `notes/HEAD-UI.md`. It records
 how `work/images/M_app.bin` is imported reproducibly, what the image says about
 the CPU and its peripherals, and which existing functions the native-APRS work
@@ -48,10 +46,10 @@ unzip -q ghidra_12.2_PUBLIC_20261202_rx-proc-ghidra.zip -d ~/.config/ghidra/ghid
 
 # every time: verify hashes, import, analyse, export
 GHIDRA_INSTALL_DIR=/opt/ghidra mise x python@3.12 -- \
-    tools/rx/rx_analyze.py --project work/rx/project --out work/rx
+    research/main/rx_analyze.py --project work/rx/project --out work/rx
 ```
 
-`tools/rx/rx_analyze.py` pins both image hashes, loads each raw image, applies
+`research/main/rx_analyze.py` pins both image hashes, loads each raw image, applies
 the image base with `Program.setImageBase()` **before** analysis, seeds
 `M_loader`'s entry point by hand, runs the standard analysis, and writes:
 
@@ -64,16 +62,16 @@ the image base with `Program.setImageBase()` **before** analysis, seeds
 | `work/rx/M_app.decomp/` | one C file per function, `INDEX.txt` in address order |
 | `work/rx/project/` | the persistent Ghidra project (git-ignored, re-runs reuse it) |
 
-`tools/rx/rx_xref.py` answers call-graph questions offline from those exports
+`research/main/rx_xref.py` answers call-graph questions offline from those exports
 (`callers`, `callees`, `find <symbol>`, `show <addr>`, `asm <addr> [n]`) — it needs
 no Ghidra session, so tracing a keying chain is a one-line query.
 
-`tools/rx/rx_regmap.py` annotates the peripheral references against a local
+`research/main/rx_regmap.py` annotates the peripheral references against a local
 `pdftotext -layout` copy of the RX610 manual:
 
 ```sh
 pdftotext -layout R01UH0032EJ0120.pdf work/docs/rx610.txt     # vendor PDF, not committed
-tools/rx/rx_regmap.py work/docs/rx610.txt work/rx/M_app.refs.tsv \
+research/main/rx_regmap.py work/docs/rx610.txt work/rx/M_app.refs.tsv \
     --tsv work/rx/M_app.peripherals.tsv
 ```
 
@@ -137,7 +135,7 @@ not mapped yet (out of scope for this pass).
 ## 4. Peripheral map — what the firmware actually touches
 
 `work/rx/M_app.refs.tsv` lists 317 distinct peripheral-window targets, resolved
-against the RX610 manual by `tools/rx/rx_regmap.py`
+against the RX610 manual by `research/main/rx_regmap.py`
 (`work/rx/M_app.peripherals.tsv`). Grouped by module:
 
 | module | refs | registers touched | reading |
@@ -343,7 +341,7 @@ increments 512 (1200 Hz) and 939 (2200.78 Hz).
 ### 6.3 PTT and TX keying (enter-TX / leave-TX traced)
 
 The enter-TX / leave-TX path is now traced end to end on MAIN, with the
-software writes named. Queries below are reproducible offline with `tools/rx/rx_xref.py`
+software writes named. Queries below are reproducible offline with `research/main/rx_xref.py`
 (`callers`, `callees`, `find`, `show`, `asm`) over the existing exports.
 
 **Enter-TX (PTT asserted) chain**
@@ -570,7 +568,7 @@ code→screen registration in the link handler are still unmapped (§8 item 3).
 ## 9. Scope and provenance
 
 * Vendor binaries, the Ghidra project and all generated exports stay in the
-  git-ignored `work/` tree; only `tools/rx/*` (two scripts) and this note are
+  git-ignored `work/` tree; only `research/main/*` (two scripts) and this note are
   committed.
 * The RX610 hardware manual (R01UH0032EJ0120) and the ID-5100 service manual are
   vendor documents and are not committed; both are cited by section/table above

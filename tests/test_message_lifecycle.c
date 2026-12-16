@@ -16,7 +16,7 @@
 #define LINK_MSG
 void aprs_run_step(void);
 #define main msg_lifecycle_fixture
-#include "../target/beacon/test_beacon.c"
+#include "../target/service/test_beacon.c"
 #undef main
 uint8_t aprs_channel;
 uint8_t aprs_owner;

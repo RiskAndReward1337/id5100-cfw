@@ -30,6 +30,9 @@
 /* RAM API record.  aprs_beacon_reset() republishes it on every boot, before
  * the platform magic, so a RAM module calls cave code without pinning
  * addresses that move between builds.  magic is written last. */
+/* Foreground passes without TPU progress before the PTT step faults. */
+#define APRS_STALL_PASSES 5u
+
 #define BEACON_API_ADDR 0x0001c450u
 #define BEACON_API_MAGIC 0x41504958u /* "APIX" */
 #define BEACON_API_REV 1u
@@ -77,9 +80,7 @@ void aprs_fixed_abort(void);
  * begin() starts it.  A fixed-only build returns 0 from both. */
 int aprs_dynamic_ready(void);
 int aprs_dynamic_begin(uint8_t band);
-#ifdef INTEGRATED_BUILD
 int aprs_dynamic_begin_fresh(uint8_t band);
-#endif
 void aprs_ptt_poc_step(void);
 
 #endif

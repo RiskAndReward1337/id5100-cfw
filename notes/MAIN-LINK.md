@@ -1,7 +1,5 @@
 # MAIN-LINK — the MAIN side of the MAIN↔CONTROLLER protocol
 
-Reference evidence; current installation and limits: [STATUS](STATUS.md).
-
 What the MAIN (RX600) firmware does on the serial link to the CONTROLLER: how
 frames are framed, where their payloads land, the 0x444-byte settings store, the
 dirty/busy flags, and what is *not* proven.
@@ -17,9 +15,9 @@ Reproduce:
 
 ```sh
 # which instructions reference each link constant
-python3 tools/rx/main_link_map.py --listing work/rx/M_app.lst
+python3 research/main/main_link_map.py --listing work/rx/M_app.lst
 # field map of the 0x444-byte store (offsets + reference counts)
-python3 tools/rx/main_link_map.py --decomp work/rx/M_app.decomp
+python3 research/main/main_link_map.py --decomp work/rx/M_app.decomp
 ```
 
 ---
