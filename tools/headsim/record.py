@@ -445,8 +445,12 @@ def page_action(cdp: "CDP", kind: str, arg: object) -> object:
         )
     elif kind == "row":
         index = int(arg)
+        # Only rows whose station has a position zoom the map; pick among those
+        # so a positionless frame (object, status) at the top cannot make the
+        # click a no-op.
         expr = (
-            "(()=>{const rows=[...document.querySelectorAll('#list .row[data-n]')];"
+            "(()=>{const rows=[...document.querySelectorAll('#list .row[data-n]')]"
+            ".filter(r=>{const s=r.querySelector('.sym'); return !s||s.textContent!=='\u00b7';});"
             f"const r=rows[{index}]; if(!r) return null; r.click(); return r.dataset.n;}})()"
         )
     elif kind == "tab":
