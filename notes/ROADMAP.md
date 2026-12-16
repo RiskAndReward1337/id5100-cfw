@@ -20,20 +20,26 @@ same tree, for radios without a XIAO.
 Setup and scope: [Companion setup](../docs/COMPANION.md). Link design:
 [LINK](LINK.md).
 
-- [ ] Boot with the XIAO absent, late and rebooting; warm restart; unload
-      then a remote update; APRS regression pass (any TX only with owner
-      authorization, dummy load).
+- [x] Boot with the XIAO absent, then plug it in: the radio runs normally;
+      MENU > Modchip opens but shows no linked device until the XIAO answers
+      live traffic.
+- [ ] MENU > Modchip with no peer yet: show that it is searching or that no
+      device has answered, rather than an empty device line.
+- [ ] XIAO late and rebooting; simultaneous power-up from radio 12 V; warm
+      restart; unload then a remote update; APRS regression pass (any TX only
+      with owner authorization, dummy load).
 - [ ] Received APRS at 153,600: drop counts under real traffic.
 - [ ] Tap latency (~260 ms to a screen change): find where the time goes
       after MAIN applies the press before changing poll or reply timing.
 - [ ] Unverified inputs: HOME off Home, QUICK outside `1D`, long press, dials.
 - [ ] MENU > Modchip on hardware: grant/revoke and messages from the page,
       IP/build shown, 153,600 held while the page is open.
-- [ ] XIAO power: identify any off-state current path, then choose isolation
-      or switched power. Verify independent USB recovery and power sequencing.
-- [ ] Head framebuffer mode (FBZ, `--fb`): works on the bench but slow
-      (~6 updates/s) and tearing. Decide whether the mirror and remote UI
-      build on it.
+- [ ] XIAO power, longer term (after the chip proves its use): interim is
+      5 V from a buck on radio 12 V. Then identify any off-state current path
+      (radio switched off with DC still live), choose isolation or switched
+      power, and verify independent USB recovery and power sequencing.
+- [ ] Head framebuffer mode (FBZ, `--fb`): kept as a platform for future
+      head UI. Works on the bench but slow (~6 updates/s) and tearing.
 - [ ] With separate owner authorization: dummy-load decode and an APRSdroid
       ACK round trip for phone messaging.
 - [ ] Revisit APRSdroid functionality end to end (owner agenda): what
